@@ -12,6 +12,11 @@ public sealed record PluginCatalogResult(PluginCatalog Catalog, bool Offline);
 /// <summary>Owns all package/cache/state I/O. No network traffic until explicitly requested.</summary>
 public sealed class PluginService : IDisposable
 {
+    private const int MaxStateBytes = 8 * 1024 * 1024;
+    private const int MaxInstalledPlugins = 1000;
+    // Bound the growth from the enabled flag and the six numeric layout fields.
+    private const int LifecycleBytesPerPlugin = 160;
+    private static readonly JsonSerializerOptions CompactStateJson = new(PluginJson.Options) { WriteIndented = false };
     public const string CatalogUrl = "https://raw.githubusercontent.com/witchscottishfoldcat/WitchDrawer.Plugins/main/plugins/catalog.json";
     public const string SubmissionUrl = "https://github.com/witchscottishfoldcat/WitchDrawer.Plugins/issues/new?template=plugin-submission.yml";
     private readonly PluginStorageCoordinator _storage;
@@ -154,11 +159,12 @@ public sealed class PluginService : IDisposable
                 {
                     Manifest = manifest, Generation = generation, Sha256 = hash, Files = files,
                     Settings = old?.Settings ?? [], Left = old?.Left, Top = old?.Top,
-                    Width = old?.Width, Height = old?.Height
+                    Width = old?.Width, Height = old?.Height,
+                    LeftPixels = old?.LeftPixels, TopPixels = old?.TopPixels
                 };
                 var plugins = state.Plugins.Where(p => p.Manifest.Id != manifest.Id).Append(installed).ToList();
                 cancellationToken.ThrowIfCancellationRequested();
-                WriteState(state with { Plugins = plugins });
+                WriteState(state with { Plugins = plugins }, reserveLifecycleSpace: true);
                 if (old is not null) TryDeletePackage(old);
                 return installed;
             }
@@ -176,14 +182,24 @@ public sealed class PluginService : IDisposable
     public Task SavePositionAsync(string id, double left, double top, CancellationToken cancellationToken = default)
     {
         if (!double.IsFinite(left) || !double.IsFinite(top)) throw new ArgumentException("Invalid widget position.");
-        return MutateAsync(id, p => p with { Left = left, Top = top }, cancellationToken);
+        return MutateAsync(id, p => p with { Left = left, Top = top, LeftPixels = null, TopPixels = null }, cancellationToken);
     }
 
-    public Task SaveLayoutAsync(string id, double left, double top, double width, double height, CancellationToken cancellationToken = default)
+    public Task SaveLayoutAsync(string id, double left, double top, double width, double height, CancellationToken cancellationToken = default) =>
+        SavePreferredLayoutAsync(id, left, top, width, height, null, null, cancellationToken);
+
+    public Task SavePreferredLayoutAsync(string id, double left, double top, double width, double height,
+        int? leftPixels, int? topPixels, CancellationToken cancellationToken = default)
     {
-        if (!double.IsFinite(left) || !double.IsFinite(top) || !IsValidSize(width, height))
+        if (!double.IsFinite(left) || !double.IsFinite(top) || !IsValidSize(width, height)
+            || (leftPixels is null) != (topPixels is null))
             throw new ArgumentException("Invalid widget layout.");
-        return MutateAsync(id, p => p with { Left = left, Top = top, Width = width, Height = height }, cancellationToken);
+
+        return MutateAsync(id, p => p with
+        {
+            Left = left, Top = top, Width = width, Height = height,
+            LeftPixels = leftPixels, TopPixels = topPixels
+        }, cancellationToken);
     }
 
     private static bool IsValidSize(double width, double height) =>
@@ -194,10 +210,11 @@ public sealed class PluginService : IDisposable
         if (settings.Count > 100 || settings.Any(kv => kv.Key.Length > 100 || kv.Value is null || kv.Value.Length > 4000))
             throw new ArgumentException("Oversized plugin settings.");
         var copy = settings.ToDictionary(kv => kv.Key, kv => kv.Value);
-        return MutateAsync(id, p => p with { Settings = copy }, cancellationToken);
+        return MutateAsync(id, p => p with { Settings = copy }, cancellationToken, reserveLifecycleSpace: true);
     }
 
-    private async Task MutateAsync(string id, Func<InstalledPlugin, InstalledPlugin> mutate, CancellationToken cancellationToken)
+    private async Task MutateAsync(string id, Func<InstalledPlugin, InstalledPlugin> mutate,
+        CancellationToken cancellationToken, bool reserveLifecycleSpace = false)
     {
         PluginValidation.ValidateId(id);
         using var storage = await _storage.EnterAsync(cancellationToken).ConfigureAwait(false);
@@ -207,7 +224,7 @@ public sealed class PluginService : IDisposable
             var index = state.Plugins.FindIndex(p => p.Manifest.Id == id);
             if (index < 0) throw new InvalidOperationException("Plugin is not installed.");
             state.Plugins[index] = mutate(state.Plugins[index]);
-            WriteState(state);
+            WriteState(state, reserveLifecycleSpace);
         }, cancellationToken).ConfigureAwait(false);
     }
 
@@ -281,9 +298,9 @@ public sealed class PluginService : IDisposable
     {
         if (!File.Exists(StatePath)) return null;
         EnsureNoReparsePoints(StatePath);
-        if (new FileInfo(StatePath).Length > 8 * 1024 * 1024) throw new InvalidDataException("Oversized plugin state.");
+        if (new FileInfo(StatePath).Length > MaxStateBytes) throw new InvalidDataException("Oversized plugin state.");
         var state = Deserialize<PluginState>(File.ReadAllBytes(StatePath));
-        if (state.SchemaVersion != 1 || state.Plugins is null || state.Plugins.Count > 1000) throw new InvalidDataException("Invalid plugin state.");
+        if (state.SchemaVersion != 1 || state.Plugins is null || state.Plugins.Count > MaxInstalledPlugins) throw new InvalidDataException("Invalid plugin state.");
         var ids = new HashSet<string>();
         for (var index = 0; index < state.Plugins.Count; index++)
         {
@@ -293,6 +310,7 @@ public sealed class PluginService : IDisposable
             PluginValidation.ValidateHash(plugin.Sha256);
             if (!ids.Add(plugin.Manifest.Id) || plugin.Settings is null || plugin.Files is null
                 || plugin.Left is { } left && !double.IsFinite(left) || plugin.Top is { } top && !double.IsFinite(top)
+                || (plugin.LeftPixels is null) != (plugin.TopPixels is null)
                 || (plugin.Width is null) != (plugin.Height is null)
                 || plugin.Width is { } width && plugin.Height is { } height && !IsValidSize(width, height))
                 throw new InvalidDataException("Invalid plugin state.");
@@ -302,7 +320,23 @@ public sealed class PluginService : IDisposable
         return state;
     }
 
-    private void WriteState(PluginState state) => WriteAtomic(StatePath, JsonSerializer.SerializeToUtf8Bytes(state, PluginJson.Options));
+    private void WriteState(PluginState state, bool reserveLifecycleSpace = false)
+    {
+        if (state.Plugins.Count > MaxInstalledPlugins)
+            throw new InvalidDataException("Too many installed plugins.");
+
+        var byteLimit = MaxStateBytes - (reserveLifecycleSpace ? state.Plugins.Count * LifecycleBytesPerPlugin : 0);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(state, PluginJson.Options);
+        if (bytes.Length > byteLimit)
+        {
+            // Recover space from older readable indexes at the limit without dropping settings.
+            bytes = JsonSerializer.SerializeToUtf8Bytes(state, CompactStateJson);
+            if (bytes.Length > byteLimit)
+                throw new InvalidDataException("Oversized plugin state.");
+        }
+
+        WriteAtomic(StatePath, bytes);
+    }
 
     private void WriteAtomic(string path, byte[] bytes)
     {

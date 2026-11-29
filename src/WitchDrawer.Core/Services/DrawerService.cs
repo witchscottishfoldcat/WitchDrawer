@@ -101,6 +101,14 @@ public sealed partial class DrawerService : ISettingsStore
         return await _repository.GetItemsAsync(null, cancellationToken);
     }
 
+    public Task<IReadOnlyList<DrawerItem>> GetItemsForBoxesAsync(IReadOnlyCollection<Guid> boxIds,
+        CancellationToken cancellationToken = default)
+        => Task.Run(async () =>
+        {
+            await RetryPendingRecoveryOnReadAsync(cancellationToken);
+            return await _repository.GetItemsForBoxesAsync(boxIds, cancellationToken);
+        }, cancellationToken);
+
     public Task<IReadOnlyList<DrawerItem>> SearchItemsAsync(string query, int limit = 200, CancellationToken cancellationToken = default)
         => Task.Run(() => SearchItemsCoreAsync(query, limit, cancellationToken), cancellationToken);
 
@@ -703,6 +711,10 @@ public sealed partial class DrawerService : ISettingsStore
         HashSet<string>? reservedTargets)
         => FileNameService.GetUniqueDestinationPath(directory, fileName, isDirectory, reservedTargets);
 
+    private static HashSet<string> GetPendingTargetPaths(IEnumerable<PendingFileOperation> operations)
+        => operations.Select(operation => PathSafety.GetComparisonPath(operation.TargetPath))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
     private void TryDeleteBoxStorageDirectory(Box box)
     {
         try
@@ -913,8 +925,7 @@ public sealed partial class DrawerService : ISettingsStore
                 }
             }
             var pending = await _repository.GetPendingFileOperationsAsync(cancellationToken);
-            var reserved = pending.Select(value => PathSafety.GetComparisonPath(value.TargetPath))
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var reserved = GetPendingTargetPaths(pending);
             var target = await Task.Run(() => GetReservedUniqueDestinationPath(
                 Path.GetDirectoryName(operation.TargetPath)!, Path.GetFileName(operation.TargetPath),
                 operation.IsDirectory, reserved), cancellationToken);
@@ -956,7 +967,10 @@ public sealed partial class DrawerService : ISettingsStore
                 operation.TargetPath,
                 operation.IsDirectory,
                 cancellationToken,
-                operation.Id);
+                operation.Id,
+                // Only new imports need this check. Legacy trees can still be
+                // returned by a same-volume rename without following their links.
+                rejectNestedReparsePoints: operation.Kind == PendingFileOperationKind.Import);
         }
         catch
         {

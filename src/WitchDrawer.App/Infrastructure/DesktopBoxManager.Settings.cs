@@ -101,9 +101,7 @@ public sealed partial class DesktopBoxManager
             window.ApplyAutoHideState(_autoHideSettings);
         }
 
-        // 悬停集合保留：scope/opacity 变更后 Reveal 由悬停态 + scope 即时重算，
-        // 清空会让正在交互的盒瞬间收缩隐藏。已移除窗口的残留 boxId 会被
-        // ReevaluateAutoHide 忽略（仅遍历当前 _windows）。
+        // Keep the current hover state when only the reveal scope or opacity changes.
         ReevaluateAutoHide();
     }
 
@@ -172,7 +170,7 @@ public sealed partial class DesktopBoxManager
         var hovered = hoveredBoxIds as IReadOnlyCollection<Guid>
             ?? new HashSet<Guid>(hoveredBoxIds);
         var revealAll = settings.RevealScope == AutoHideRevealScope.AllBoxes
-            && hovered.Count > 0;
+            && hovered.Any(result.ContainsKey);
         foreach (var boxId in result.Keys.ToArray())
         {
             var revealed = revealAll

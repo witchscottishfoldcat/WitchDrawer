@@ -102,8 +102,11 @@ public sealed class FileCommandTests
         Assert.Empty(await w.Repository.GetPendingFileOperationsAsync());
     }
 
-    [Fact]
-    public async Task LongNameConflict_WithPendingTargetReservation_UsesABoundedSuffix()
+    [Theory]
+    [InlineData("import")]
+    [InlineData("copy")]
+    [InlineData("rename")]
+    public async Task LongNameConflict_WithPendingTargetReservation_UsesABoundedSuffix(string command)
     {
         using var w = await Workspace.CreateAsync();
         var name = new string('a', 251) + ".txt";
@@ -115,12 +118,21 @@ public sealed class FileCommandTests
             reservedItem.Id, reservedItem.SourcePath!, target, false, reservedItem);
         await w.Repository.AddPendingFileOperationAsync(pending);
 
-        var imported = await w.Service.ImportPathAsync(w.Box.Id, w.Source(new string('a', 251), "payload"));
+        var source = w.Source(command == "rename" ? "before" : new string('a', 251), "payload");
+        var item = command switch
+        {
+            "copy" => await w.Service.CopyPathToBoxAsync(w.Box.Id, source),
+            "rename" => await w.Service.RenameItemAsync(w.Box.Id,
+                (await w.Service.ImportPathAsync(w.Box.Id, source)).Id, name),
+            _ => await w.Service.ImportPathAsync(w.Box.Id, source)
+        };
 
-        Assert.EndsWith(" (1).txt", imported.DisplayName);
-        Assert.Equal(255, imported.DisplayName.Length);
+        Assert.EndsWith(" (1).txt", item.DisplayName);
+        Assert.Equal(255, item.DisplayName.Length);
         Assert.False(File.Exists(target));
-        Assert.Equal("payload", File.ReadAllText(imported.StoredPath!));
+        Assert.Equal("payload", File.ReadAllText(item.StoredPath!));
+        Assert.Equal(command == "copy", File.Exists(source));
+        Assert.Equal(item.Id, Assert.Single(await w.Service.GetItemsAsync(w.Box.Id)).Id);
         Assert.Equal(pending.Id, Assert.Single(await w.Repository.GetPendingFileOperationsAsync()).Id);
     }
 

@@ -61,7 +61,7 @@ public sealed partial class DrawerService
             PathSafety.EnsureChildPath(_paths.BoxesDirectory, storage);
             Directory.CreateDirectory(storage);
             var name = Path.GetFileName(fullSource.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-            var target = FileNameService.GetUniqueDestinationPath(storage, name, isDirectory);
+            var target = GetReservedUniqueDestinationPath(storage, name, isDirectory, GetPendingTargetPaths(pending));
             PathSafety.EnsureChildPath(storage, target);
             var now = DateTimeOffset.UtcNow;
             var item = new DrawerItem(Guid.NewGuid(), boxId, Path.GetFileName(target),
@@ -125,8 +125,10 @@ public sealed partial class DrawerService
             PathSafety.EnsureChildPath(_paths.BoxesDirectory, source);
             var parent = Path.GetDirectoryName(source)!;
             var target = Path.Combine(parent, newName);
-            var caseOnly = PathSafety.PathsEqual(source, target);
-            if (!caseOnly) target = FileNameService.GetUniqueDestinationPath(parent, newName, item.ItemKind == ItemKind.Directory);
+            var reserved = GetPendingTargetPaths(pending);
+            var caseOnly = PathSafety.PathsEqual(source, target) && !reserved.Contains(PathSafety.GetComparisonPath(target));
+            if (!caseOnly)
+                target = GetReservedUniqueDestinationPath(parent, newName, item.ItemKind == ItemKind.Directory, reserved);
             PathSafety.EnsureChildPath(parent, target);
             var originalParent = string.IsNullOrWhiteSpace(item.SourcePath) ? null : Path.GetDirectoryName(item.SourcePath);
             var resultItem = item with

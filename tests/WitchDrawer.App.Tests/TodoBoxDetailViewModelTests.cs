@@ -1,4 +1,5 @@
 using System.IO;
+using System.Windows.Threading;
 using WitchDrawer.App.Infrastructure;
 using WitchDrawer.App.ViewModels;
 using WitchDrawer.Core;
@@ -103,33 +104,7 @@ public sealed class TodoBoxDetailViewModelTests
         await workspace.TodoService.AddTodoAsync(
             workspace.TodoBox.Id,
             "主面板任务");
-        var logger = new RecordingLogger();
-        var launcher = new NoOpFileLauncher();
-        var visualStyleStore = new BoxVisualStyleStore(
-            workspace.DrawerService,
-            logger);
-        var quickPanel = new QuickPanelViewModel(
-            workspace.DrawerService,
-            launcher,
-            logger,
-            visualStyleStore);
-        var viewModel = MainViewModelFactory.Create(
-            workspace.DrawerService,
-            workspace.TodoService,
-            launcher,
-            new WitchDrawer.Native.Files.ShellChangeNotifierService(),
-            logger,
-            quickPanel,
-            new UpdateService(logger),
-            visualStyleStore,
-            new BoxPositionLockStateStore(workspace.DrawerService, logger),
-            workspace.Paths,
-            new DataStorageMigrationService(
-                workspace.Paths,
-                workspace.Repository,
-                new StorageLocationStore(
-                    Path.Combine(workspace.Root, "storage-location.json"))),
-            new AutoHideSettingsStore(workspace.DrawerService));
+        var viewModel = CreateMainViewModel(workspace);
         await viewModel.LoadAsync();
 
         viewModel.SelectedBox = Assert.Single(
@@ -153,6 +128,82 @@ public sealed class TodoBoxDetailViewModelTests
         Assert.True(viewModel.CanImportFiles);
         Assert.Null(viewModel.TodoBoxDetail.BoxId);
     }
+
+    [Fact]
+    public Task MainTodoMutations_FinishWhenTheirOwnRefreshIsAlreadyQueued() => RunOnStaAsync(async () =>
+    {
+        using var workspace = await TodoWorkspace.CreateAsync();
+        var main = CreateMainViewModel(workspace);
+        await main.LoadAsync();
+        main.SelectedBox = Assert.Single(main.Boxes, box => box.Id == workspace.TodoBox.Id);
+        await main.WaitForPendingLoadsAsync();
+
+        var dispatcher = Dispatcher.CurrentDispatcher;
+        // Make the refresh reach the UI while the committing command still owns its gate.
+        using var sync = new BoxContentSyncCoordinator(workspace.TodoService.Changes, [main],
+            action => dispatcher.Invoke(action), new RecordingLogger());
+        var detail = main.TodoBoxDetail;
+
+        detail.NewTodoTitle = "Add once";
+        await detail.AddTodoCommand.ExecuteAsync(null);
+        await sync.WhenIdleAsync();
+        Assert.Empty(detail.NewTodoTitle);
+        Assert.False(detail.AddTodoCommand.CanExecute(null));
+
+        var item = Assert.Single(detail.ActiveTodos);
+        item.BeginEdit();
+        item.EditTitle = "First saved title";
+        await detail.SaveTodoCommand.ExecuteAsync(item);
+        await sync.WhenIdleAsync();
+        Assert.False(item.IsEditing);
+        Assert.Equal("First saved title", item.Title);
+
+        item.BeginEdit();
+        Assert.Equal("First saved title", item.OriginalEditTitle);
+        item.EditTitle = "Second saved title";
+        await detail.SaveTodoCommand.ExecuteAsync(item);
+        await sync.WhenIdleAsync();
+        Assert.False(item.IsEditing);
+        Assert.Equal("Second saved title", item.Title);
+
+        await detail.DeleteTodoCommand.ExecuteAsync(item);
+        await sync.WhenIdleAsync();
+        Assert.Empty(detail.ActiveTodos);
+        Assert.True(detail.UndoDeleteCommand.CanExecute(null));
+
+        await detail.UndoDeleteCommand.ExecuteAsync(null);
+        await sync.WhenIdleAsync();
+        Assert.Equal(item.Id, Assert.Single(detail.ActiveTodos).Id);
+        Assert.False(detail.Undo.IsAvailable);
+    });
+
+    [Fact]
+    public Task MutationFromPreviousSelection_DoesNotInstallUndoAfterReturningToThatBox() => RunOnStaAsync(async () =>
+    {
+        using var workspace = await TodoWorkspace.CreateAsync();
+        var box = workspace.TodoBox;
+        var other = await workspace.DrawerService.CreateBoxAsync("Another todo box", BoxType.Todo);
+        await workspace.TodoService.AddTodoAsync(box.Id, "Delete while changing selection");
+        var detail = new TodoBoxDetailViewModel(workspace.TodoService, new RecordingLogger());
+        await detail.LoadAsync(box.Id);
+
+        var dispatcher = Dispatcher.CurrentDispatcher;
+        Task? selectionLoads = null;
+        workspace.TodoService.Changes.ContentChanged += (_, _) => dispatcher.Invoke(() =>
+        {
+            var leave = detail.LoadAsync(other.Id);
+            var returnToBox = detail.LoadAsync(box.Id);
+            selectionLoads = Task.WhenAll(leave, returnToBox);
+        });
+
+        await detail.DeleteTodoCommand.ExecuteAsync(Assert.Single(detail.ActiveTodos));
+        Assert.NotNull(selectionLoads);
+        await selectionLoads;
+
+        Assert.Equal(box.Id, detail.BoxId);
+        Assert.Empty(detail.ActiveTodos);
+        Assert.False(detail.Undo.IsAvailable);
+    });
 
     [Fact]
     public async Task DesktopTodoCommands_ReenableDeleteAfterAddingAnItem()
@@ -255,6 +306,57 @@ public sealed class TodoBoxDetailViewModelTests
         await main.LoadAsync(box.Id);
         Assert.Equal(["newest", "middle", "oldest"], main.ActiveTodos.Select(x => x.Title));
         Assert.Equal("just created", Assert.Single(main.CompletedTodos).Title);
+    }
+
+    private static MainViewModel CreateMainViewModel(TodoWorkspace workspace)
+    {
+        var logger = new RecordingLogger();
+        var launcher = new NoOpFileLauncher();
+        var visualStyleStore = new BoxVisualStyleStore(
+            workspace.DrawerService,
+            logger);
+        var quickPanel = new QuickPanelViewModel(
+            workspace.DrawerService,
+            launcher,
+            logger,
+            visualStyleStore);
+        return MainViewModelFactory.Create(
+            workspace.DrawerService,
+            workspace.TodoService,
+            launcher,
+            new WitchDrawer.Native.Files.ShellChangeNotifierService(),
+            logger,
+            quickPanel,
+            new UpdateService(logger),
+            visualStyleStore,
+            new BoxPositionLockStateStore(workspace.DrawerService, logger),
+            workspace.Paths,
+            new DataStorageMigrationService(
+                workspace.Paths,
+                workspace.Repository,
+                new StorageLocationStore(
+                    Path.Combine(workspace.Root, "storage-location.json"))),
+            new AutoHideSettingsStore(workspace.DrawerService));
+    }
+
+    private static Task RunOnStaAsync(Func<Task> test)
+    {
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            var dispatcher = Dispatcher.CurrentDispatcher;
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(dispatcher));
+            dispatcher.BeginInvoke(new Action(async () =>
+            {
+                try { await test(); finished.SetResult(); }
+                catch (Exception exception) { finished.SetException(exception); }
+                finally { dispatcher.BeginInvokeShutdown(DispatcherPriority.Background); }
+            }));
+            Dispatcher.Run();
+        }) { IsBackground = true };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        return finished.Task.WaitAsync(TimeSpan.FromSeconds(30));
     }
 
     private sealed class TodoWorkspace : IDisposable

@@ -426,32 +426,37 @@ public sealed class DrawerRepository
         await transaction.CommitAsync(cancellationToken);
     }
 
-    public async Task<IReadOnlyList<DrawerItem>> GetItemsAsync(Guid? boxId = null, CancellationToken cancellationToken = default)
+    public Task<IReadOnlyList<DrawerItem>> GetItemsAsync(Guid? boxId = null, CancellationToken cancellationToken = default)
+        => ReadItemsAsync(boxId, null, cancellationToken);
+
+    internal Task<IReadOnlyList<DrawerItem>> GetItemsForBoxesAsync(IReadOnlyCollection<Guid> boxIds,
+        CancellationToken cancellationToken)
+        => ReadItemsAsync(null, JsonSerializer.Serialize(boxIds), cancellationToken);
+
+    private async Task<IReadOnlyList<DrawerItem>> ReadItemsAsync(Guid? boxId, string? boxIds,
+        CancellationToken cancellationToken)
     {
         await using var connection = CreateConnection();
         await connection.OpenAsync(cancellationToken);
 
-        var command = connection.CreateCommand();
-        if (boxId is null)
+        using var command = connection.CreateCommand();
+        var filter = string.Empty;
+        if (boxId is Guid id)
         {
-            command.CommandText =
-                """
-                SELECT Id, BoxId, DisplayName, ItemKind, SourcePath, StoredPath, SortOrder, CreatedAt, UpdatedAt, GridColumn, GridRow
-                FROM Items
-                ORDER BY COALESCE(GridRow, 1000000), COALESCE(GridColumn, 1000000), SortOrder, DisplayName;
-                """;
+            filter = "WHERE BoxId = $boxId";
+            command.Parameters.AddWithValue("$boxId", id.ToString());
         }
-        else
+        else if (boxIds is not null)
         {
-            command.CommandText =
-                """
-                SELECT Id, BoxId, DisplayName, ItemKind, SourcePath, StoredPath, SortOrder, CreatedAt, UpdatedAt, GridColumn, GridRow
-                FROM Items
-                WHERE BoxId = $boxId
-                ORDER BY COALESCE(GridRow, 1000000), COALESCE(GridColumn, 1000000), SortOrder, DisplayName;
-                """;
-            command.Parameters.AddWithValue("$boxId", boxId.Value.ToString());
+            filter = "WHERE BoxId IN (SELECT value FROM json_each($boxIds))";
+            command.Parameters.AddWithValue("$boxIds", boxIds);
         }
+        command.CommandText = $"""
+            SELECT Id, BoxId, DisplayName, ItemKind, SourcePath, StoredPath, SortOrder, CreatedAt, UpdatedAt, GridColumn, GridRow
+            FROM Items
+            {filter}
+            ORDER BY COALESCE(GridRow, 1000000), COALESCE(GridColumn, 1000000), SortOrder, DisplayName;
+            """;
 
         var items = new List<DrawerItem>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);

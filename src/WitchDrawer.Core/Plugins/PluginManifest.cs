@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace WitchDrawer.Core.Plugins;
 
@@ -40,6 +41,10 @@ public sealed record InstalledPlugin
     public bool Enabled { get; init; }
     public double? Left { get; init; }
     public double? Top { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? LeftPixels { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? TopPixels { get; init; }
     public double? Width { get; init; }
     public double? Height { get; init; }
     public Dictionary<string, string> Settings { get; init; } = [];

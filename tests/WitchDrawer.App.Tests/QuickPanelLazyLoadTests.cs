@@ -13,6 +13,37 @@ namespace WitchDrawer.App.Tests;
 public sealed class QuickPanelLazyLoadTests
 {
     [Fact]
+    public async Task OpenItemReportsFailureForMissingMappingAndAllowsRetry()
+    {
+        var root = CreateTempRoot();
+        try
+        {
+            var (service, _) = await CreateServiceAsync(root);
+            var box = await service.CreateBoxAsync("Mapping", BoxType.Mapping);
+            var path = Path.Combine(root, "mapped.txt");
+            await File.WriteAllTextAsync(path, "payload");
+            await service.ImportPathAsync(box.Id, path);
+            var logger = new RecordingLogger();
+            var panel = new QuickPanelViewModel(service, new ExistingFileLauncher(), logger,
+                new BoxVisualStyleStore(service, logger));
+            await panel.EnsureLoadedAsync();
+            var item = Assert.Single(panel.Items);
+            File.Delete(path);
+
+            Assert.False(await panel.TryOpenItemAsync(item));
+            Assert.Equal(ExistingFileLauncher.MissingMessage, panel.StatusText);
+
+            await File.WriteAllTextAsync(path, "restored");
+            Assert.True(await panel.TryOpenItemAsync(item));
+            Assert.Contains(item.DisplayName, panel.StatusText);
+        }
+        finally
+        {
+            DeleteTempRoot(root);
+        }
+    }
+
+    [Fact]
     public async Task IncrementalRefresh_BeforeFirstLoad_IsSkipped()
     {
         var root = CreateTempRoot();
@@ -234,6 +265,16 @@ public sealed class QuickPanelLazyLoadTests
     private sealed class NoOpFileLauncher : IFileLauncher
     {
         public Task OpenAsync(string path, CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
+
+    private sealed class ExistingFileLauncher : IFileLauncher
+    {
+        public const string MissingMessage = "Test source file is missing.";
+
+        public Task OpenAsync(string path, CancellationToken cancellationToken = default)
+        {
+            return File.Exists(path) ? Task.CompletedTask : Task.FromException(new FileNotFoundException(MissingMessage));
+        }
     }
 
     private sealed class RecordingLogger : IAppLogger

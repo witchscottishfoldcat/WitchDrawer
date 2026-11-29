@@ -22,6 +22,7 @@ public sealed class TodoBoxDetailViewModel : LocalizedObservableObject, ITodoOrd
     private readonly SemaphoreSlim _gate = new(1, 1);
     private CancellationTokenSource? _loadCts;
     private int _loadVersion;
+    private int _selectionVersion;
     private Guid? _boxId;
     private string _newTodoTitle = string.Empty;
     private string _statusText = Strings.Get("StartWithOneSmallTask");
@@ -125,7 +126,16 @@ public sealed class TodoBoxDetailViewModel : LocalizedObservableObject, ITodoOrd
     {
         _loadCts?.Cancel(); _loadCts?.Dispose(); _loadCts = new CancellationTokenSource();
         var token = _loadCts.Token; var version = ++_loadVersion;
-        if (BoxId != boxId) { BoxId = boxId; SortMode = TodoSortMode.Manual; ShowCompleted = false; NewTodoTitle = string.Empty; Undo.Clear(); ApplyItems([]); }
+        if (BoxId != boxId)
+        {
+            _selectionVersion++;
+            BoxId = boxId;
+            SortMode = TodoSortMode.Manual;
+            ShowCompleted = false;
+            NewTodoTitle = string.Empty;
+            Undo.Clear();
+            ApplyItems([]);
+        }
         if (boxId is null) { StatusText = Strings.Get("SelectATaskBox"); return; }
         BeginBusy();
         var entered = false;
@@ -185,7 +195,10 @@ public sealed class TodoBoxDetailViewModel : LocalizedObservableObject, ITodoOrd
     private async Task RunMutationAsync(Func<Guid, Func<bool>, Task<string>> mutate)
     {
         if (IsBusy || BoxId is not Guid boxId) return;
-        var version = _loadVersion; bool Current() => version == _loadVersion && BoxId == boxId;
+        // A committed edit schedules its own reload before the service returns.
+        // Only navigating away invalidates the mutation's UI updates.
+        var selectionVersion = _selectionVersion;
+        bool Current() => selectionVersion == _selectionVersion && BoxId == boxId;
         BeginBusy();
         var entered = false;
         try { await _gate.WaitAsync(); entered = true; var message = await mutate(boxId, Current); if (Current()) StatusText = message; ItemsChanged?.Invoke(this, new BoxItemsChangedEventArgs(boxId)); }

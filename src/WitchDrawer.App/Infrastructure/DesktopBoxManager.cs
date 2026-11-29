@@ -174,6 +174,7 @@ public sealed partial class DesktopBoxManager : IBoxContentRefreshTarget
             // 或落位时被工作区钳制过（分辨率/显示器变化）的窗口才可被挪动。
             _overlapResolutionBoxIds.Clear();
 
+            var removedHoveredWindow = false;
             foreach (var removedId in _windows.Keys.Where(id => !boxIds.Contains(id)
                          && (affectedBoxId is null || id == affectedBoxId)).ToArray())
             {
@@ -185,6 +186,11 @@ public sealed partial class DesktopBoxManager : IBoxContentRefreshTarget
                 win.DesktopLayerChanged -= QueueDesktopLayerUpdate;
                 win.ForceClose();
                 _windows.Remove(removedId);
+                removedHoveredWindow |= _autoHideHoveredBoxIds.Remove(removedId);
+            }
+            if (removedHoveredWindow)
+            {
+                ReevaluateAutoHide();
             }
 
             for (var index = 0; index < boxes.Count; index++)
@@ -400,6 +406,7 @@ public sealed partial class DesktopBoxManager : IBoxContentRefreshTarget
         }
 
         var recreateRequired = false;
+        var removedHoveredWindow = false;
         foreach (var (boxId, window) in _windows.ToArray())
         {
             if (window.IsNativeWindowAlive)
@@ -411,14 +418,21 @@ public sealed partial class DesktopBoxManager : IBoxContentRefreshTarget
 
             window.LocationChanged -= OnWindowLocationChanged;
             window.PreviewMouseLeftButtonUp -= OnWindowMouseUp;
+            window.AutoHideHoverEntered -= OnWindowAutoHideHoverEntered;
+            window.AutoHideHoverLeft -= OnWindowAutoHideHoverLeft;
             window.DesktopLayerChanged -= QueueDesktopLayerUpdate;
             // 外部（Explorer 重建桌面）销毁 HWND 不会触发 WPF Closed，必须显式 ForceClose
             // 让 OnClosed 里的退订/清理执行，否则整棵窗口对象图被静态事件永久引用（僵尸泄漏）。
             window.ForceClose();
             _windows.Remove(boxId);
+            removedHoveredWindow |= _autoHideHoveredBoxIds.Remove(boxId);
             recreateRequired = true;
         }
 
+        if (removedHoveredWindow)
+        {
+            ReevaluateAutoHide();
+        }
         if (recreateRequired)
         {
             await RefreshAsync();

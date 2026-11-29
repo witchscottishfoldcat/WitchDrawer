@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using WitchDrawer.Core;
 using WitchDrawer.Core.Models;
 using WitchDrawer.Core.Services;
@@ -139,6 +140,53 @@ public sealed class DrawerServiceTests
         Assert.Equal(source, item.SourcePath);
         Assert.Equal("report.txt", item.DisplayName);
         Assert.Single(storedItems);
+    }
+
+    [Fact]
+    public async Task ImportPathAsync_NormalBoxRejectsNestedJunctionWithoutMovingSource()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        using var workspace = await TestWorkspace.CreateAsync();
+        var box = await workspace.GetBoxAsync(BoxType.Normal);
+        var source = workspace.CreateSourceDirectory("source", "local.txt", "local");
+        var external = workspace.CreateSourceDirectory("external", "external.txt", "external");
+        var nested = Directory.CreateDirectory(Path.Combine(source, "nested")).FullName;
+        var link = Path.Combine(nested, "junction");
+        CreateJunction(link, external);
+
+        var error = await Assert.ThrowsAsync<IOException>(() => workspace.Service.ImportPathAsync(box.Id, source));
+
+        Assert.Contains("Reparse points are not supported", error.Message, StringComparison.Ordinal);
+        Assert.Equal("local", File.ReadAllText(Path.Combine(source, "local.txt")));
+        Assert.True((File.GetAttributes(link) & FileAttributes.ReparsePoint) != 0);
+        Assert.Equal("external", File.ReadAllText(Path.Combine(external, "external.txt")));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(box.StoragePath!));
+        Assert.Empty(await workspace.Repository.GetItemsAsync(box.Id));
+        Assert.Empty(await workspace.Repository.GetPendingFileOperationsAsync());
+    }
+
+    [Fact]
+    public async Task DeleteItemAsync_LegacyFolderWithNestedJunctionCanBeRestoredOnSameVolume()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        using var workspace = await TestWorkspace.CreateAsync();
+        var box = await workspace.GetBoxAsync(BoxType.Normal);
+        var source = workspace.CreateSourceDirectory("source", "local.txt", "local");
+        var external = workspace.CreateSourceDirectory("external", "external.txt", "external");
+        var item = await workspace.Service.ImportPathAsync(box.Id, source);
+        CreateJunction(Path.Combine(item.StoredPath!, "junction"), external);
+
+        var result = await workspace.Service.DeleteItemAsync(item.Id);
+
+        Assert.True(result.RestoredToOriginal);
+        Assert.Equal(source, result.RestoredPath);
+        Assert.True((File.GetAttributes(Path.Combine(source, "junction")) & FileAttributes.ReparsePoint) != 0);
+        Assert.Equal("local", File.ReadAllText(Path.Combine(source, "local.txt")));
+        Assert.Equal("external", File.ReadAllText(Path.Combine(external, "external.txt")));
+        Assert.Empty(await workspace.Repository.GetItemsAsync(box.Id));
+        Assert.Empty(await workspace.Repository.GetPendingFileOperationsAsync());
     }
 
     [Fact]
@@ -1738,6 +1786,23 @@ public sealed class DrawerServiceTests
         await work.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.True(returnedBeforeUnlock, "The caller was blocked by SQLite before receiving a Task.");
         Assert.Empty(await workspace.Repository.GetPendingFileOperationsAsync());
+    }
+
+    private static void CreateJunction(string link, string target)
+    {
+        var startInfo = new ProcessStartInfo(
+            "cmd.exe", "/d /c mklink /J \"%WITCHDRAWER_TEST_LINK%\" \"%WITCHDRAWER_TEST_LINK_TARGET%\"")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        startInfo.Environment["WITCHDRAWER_TEST_LINK"] = link;
+        startInfo.Environment["WITCHDRAWER_TEST_LINK_TARGET"] = target;
+        using var process = Process.Start(startInfo)!;
+        Assert.True(process.WaitForExit(10_000), "mklink timed out.");
+        Assert.True(process.ExitCode == 0, process.StandardOutput.ReadToEnd() + process.StandardError.ReadToEnd());
     }
 
     private sealed class TestWorkspace : IDisposable

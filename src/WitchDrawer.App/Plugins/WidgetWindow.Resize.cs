@@ -77,7 +77,7 @@ internal sealed partial class WidgetWindow
                     SizeToContent = _resizeStartMode;
                     _scaledView.StretchDirection = _resizeStartMode == SizeToContent.Manual ? StretchDirection.Both : StretchDirection.DownOnly;
                 }
-                else LayoutChanged?.Invoke(); // Persist once, never on each drag frame.
+                else CommitUserLayout(_resizeStart.Location); // Persist once, never on each drag frame.
                 e.Handled = true;
             };
             layout.Children.Add(thumb);

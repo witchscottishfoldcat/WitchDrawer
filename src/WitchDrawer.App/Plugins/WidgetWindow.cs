@@ -11,6 +11,7 @@ using WitchDrawer.App.Infrastructure;
 using WitchDrawer.Core.Localization;
 using WitchDrawer.Core.Plugins;
 using WitchDrawer.Native.Windows;
+using static WitchDrawer.Native.Windows.User32Interop;
 
 namespace WitchDrawer.App.Plugins;
 
@@ -20,15 +21,21 @@ internal sealed partial class WidgetWindow : Window
     private HwndSource? _source;
     private DesktopToolWindow? _native;
     private DispatcherOperation? _appearanceRefresh;
+    private DispatcherTimer? _displayLayoutTimer;
     private bool _closed;
+    private bool _moving;
+    private readonly Func<nint, NativePoint?, Rect> _getMonitorWorkArea;
     private readonly Viewbox _scaledView;
     public event Action? CloseRequested;
     public event Action? LayoutChanged;
     public event Action? DesktopChanged;
     public nint NativeHandle => new WindowInteropHelper(this).Handle;
+    internal Point PreferredOriginDip { get; private set; }
+    internal NativePoint? PreferredOriginPixels { get; private set; }
 
-    public WidgetWindow(InstalledPlugin installed, FrameworkElement view)
+    public WidgetWindow(InstalledPlugin installed, FrameworkElement view, Func<nint, NativePoint?, Rect>? getMonitorWorkArea = null)
     {
+        _getMonitorWorkArea = getMonitorWorkArea ?? GetMonitorWorkArea;
         Title = installed.Manifest.Name;
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
@@ -52,6 +59,10 @@ internal sealed partial class WidgetWindow : Window
         var area = SystemParameters.WorkArea;
         Left = installed.Left is { } left && left >= SystemParameters.VirtualScreenLeft && left < SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth - 40 ? left : area.Left + 40;
         Top = installed.Top is { } top && top >= SystemParameters.VirtualScreenTop && top < SystemParameters.VirtualScreenTop + SystemParameters.VirtualScreenHeight - 40 ? top : area.Top + 40;
+        PreferredOriginDip = new Point(installed.Left is double savedLeft && double.IsFinite(savedLeft) ? savedLeft : Left,
+            installed.Top is double savedTop && double.IsFinite(savedTop) ? savedTop : Top);
+        if (installed.LeftPixels is int leftPixels && installed.TopPixels is int topPixels)
+            PreferredOriginPixels = new NativePoint { X = leftPixels, Y = topPixels };
         var root = new Border { BorderThickness = new Thickness(1) };
         root.SetBinding(Border.CornerRadiusProperty, new Binding(nameof(DesktopBoxCornerSettings.BoxWindowRadius))
         {
@@ -113,13 +124,21 @@ internal sealed partial class WidgetWindow : Window
                     ? VisualTreeHelper.GetParent(source) : LogicalTreeHelper.GetParent(source);
             }
             if (e.ButtonState != MouseButtonState.Pressed) return;
-            try { DragMove(); LayoutChanged?.Invoke(); }
+            var dragStart = new Point(Left, Top);
+            _moving = true;
+            try
+            {
+                DragMove();
+                CommitUserLayout(dragStart);
+            }
             catch (InvalidOperationException) { }
+            finally { _moving = false; }
             e.Handled = true;
         };
         root.Child = layout;
         Content = root;
         AppThemeManager.ApplyDesktopBoxResources(Resources);
+        DpiChanged += OnDpiChanged;
         AppThemeManager.ThemeChanged += OnThemeChanged;
         AppThemeManager.BoxOpacityChanged += OnBoxOpacityChanged;
         AppThemeManager.DesktopBoxAppearanceChanged += OnAppearanceChanged;
@@ -160,9 +179,101 @@ internal sealed partial class WidgetWindow : Window
         else { _native?.Configure(); _native?.RefreshDesktopHostForShowDesktop(); }
     }
 
+    protected override void OnContentRendered(EventArgs e)
+    {
+        ClampToMonitorWorkArea();
+        base.OnContentRendered(e);
+    }
+
+    private static Rect GetMonitorWorkArea(nint handle, NativePoint? preferredPoint)
+    {
+        var found = preferredPoint is { } point
+            ? TryGetMonitorWorkArea(point, out var area)
+            : TryGetWindowMonitorWorkArea(handle, out area);
+        return found && area.Right > area.Left && area.Bottom > area.Top
+            ? new Rect(new Point(area.Left, area.Top), new Point(area.Right, area.Bottom))
+            : Rect.Empty;
+    }
+
+    private void CommitUserLayout(Point previousOrigin)
+    {
+        var currentOrigin = new Point(Left, Top);
+        if (currentOrigin != previousOrigin)
+        {
+            PreferredOriginDip = currentOrigin;
+            PreferredOriginPixels = GetWindowRect(NativeHandle, out var bounds)
+                ? new NativePoint { X = bounds.Left, Y = bounds.Top }
+                : null;
+        }
+        LayoutChanged?.Invoke();
+    }
+
+    private static int ResolveLegacyCoordinate(double savedDip, double currentDip, int currentPixels, double scale)
+    {
+        var pixels = savedDip * scale;
+        return savedDip != currentDip && pixels is >= int.MinValue and <= int.MaxValue
+            ? ToNativeCoordinate(pixels)
+            : currentPixels;
+    }
+
+    private void ClampToMonitorWorkArea()
+    {
+        var handle = NativeHandle;
+        if (_closed || handle == 0 || !GetWindowRect(handle, out var window) ||
+            window.Right <= window.Left || window.Bottom <= window.Top) return;
+
+        // Convert legacy DIP coordinates once, before applying any temporary display correction.
+        if (PreferredOriginPixels is null)
+        {
+            var dpi = VisualTreeHelper.GetDpi(this);
+            PreferredOriginPixels = new NativePoint
+            {
+                X = ResolveLegacyCoordinate(PreferredOriginDip.X, Left, window.Left, dpi.DpiScaleX),
+                Y = ResolveLegacyCoordinate(PreferredOriginDip.Y, Top, window.Top, dpi.DpiScaleY)
+            };
+        }
+        var preferred = PreferredOriginPixels.Value;
+        var atPreferred = preferred.X == window.Left && preferred.Y == window.Top;
+        var workArea = _getMonitorWorkArea(handle, atPreferred ? null : preferred);
+        if (workArea.IsEmpty) return;
+        var bounds = new Rect(preferred.X, preferred.Y, window.Right - (double)window.Left, window.Bottom - (double)window.Top);
+        var origin = DesktopBoxManager.CalculateClampedVisibleOrigin(bounds, workArea);
+        if (origin.X != window.Left || origin.Y != window.Top)
+        {
+            SetWindowPos(handle, 0, ToNativeCoordinate(origin.X), ToNativeCoordinate(origin.Y), 0, 0,
+                SetWindowPosNoSize | SetWindowPosNoZOrder | SetWindowPosNoActivate);
+        }
+    }
+
+    private void OnDpiChanged(object sender, DpiChangedEventArgs e) => RequestDisplayLayoutUpdate();
+
+    private void RequestDisplayLayoutUpdate()
+    {
+        if (_closed || Dispatcher.HasShutdownStarted) return;
+        if (_displayLayoutTimer is null)
+        {
+            // Wait for Windows to finish a burst of display and work-area changes.
+            _displayLayoutTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
+            {
+                Interval = TimeSpan.FromMilliseconds(200)
+            };
+            _displayLayoutTimer.Tick += OnDisplayLayoutUpdate;
+        }
+        _displayLayoutTimer.Stop();
+        _displayLayoutTimer.Start();
+    }
+
+    private void OnDisplayLayoutUpdate(object? sender, EventArgs e)
+    {
+        _displayLayoutTimer?.Stop();
+        if (_moving || _resizing) RequestDisplayLayoutUpdate();
+        else ClampToMonitorWorkArea();
+    }
+
     private nint Hook(nint window, int message, nint wParam, nint lParam, ref bool handled)
     {
         if (message == DesktopToolWindow.TaskbarCreatedMessage) DesktopChanged?.Invoke();
+        if (DesktopDisplayMessages.ChangesLayout(message, wParam)) RequestDisplayLayoutUpdate();
         if (message == 0x0021) { handled = true; return 3; } // WM_MOUSEACTIVATE: input without foreground activation.
         return 0;
     }
@@ -177,11 +288,18 @@ internal sealed partial class WidgetWindow : Window
     {
         _closed = true;
         _resizing = false;
+        DpiChanged -= OnDpiChanged;
         AppThemeManager.ThemeChanged -= OnThemeChanged;
         AppThemeManager.BoxOpacityChanged -= OnBoxOpacityChanged;
         AppThemeManager.DesktopBoxAppearanceChanged -= OnAppearanceChanged;
         _appearanceRefresh?.Abort();
         _appearanceRefresh = null;
+        if (_displayLayoutTimer is not null)
+        {
+            _displayLayoutTimer.Stop();
+            _displayLayoutTimer.Tick -= OnDisplayLayoutUpdate;
+            _displayLayoutTimer = null;
+        }
         _source?.RemoveHook(Hook);
         Content = null;
         base.OnClosed(e);

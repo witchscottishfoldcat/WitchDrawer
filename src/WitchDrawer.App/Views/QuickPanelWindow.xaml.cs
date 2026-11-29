@@ -102,9 +102,16 @@ public partial class QuickPanelWindow : Window
             var item = ItemsControl.ContainerFromElement((ItemsControl)sender, source) as FrameworkElement;
             if (item?.DataContext is DrawerItemViewModel drawerItem)
             {
-                await ViewModel.OpenItemCommand.ExecuteAsync(drawerItem);
-                Hide();
+                await OpenAndHideOnSuccessAsync(drawerItem);
             }
+        }
+    }
+
+    private async Task OpenAndHideOnSuccessAsync(DrawerItemViewModel item)
+    {
+        if (await ViewModel.TryOpenItemAsync(item) && !_forceClose)
+        {
+            Hide();
         }
     }
 
@@ -126,9 +133,8 @@ public partial class QuickPanelWindow : Window
             }
             if (item is not null)
             {
-                await ViewModel.OpenItemCommand.ExecuteAsync(item);
-                Hide();
                 e.Handled = true;
+                await OpenAndHideOnSuccessAsync(item);
             }
             return;
         }

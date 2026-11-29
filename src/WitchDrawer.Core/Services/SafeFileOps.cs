@@ -9,6 +9,8 @@ internal static class SafeFileOps
     private const int ErrorSharingViolation = 32;
     private const int ErrorLockViolation = 33;
     private const int DirectoryMoveRetryCount = 20;
+    private const FileAttributes CopyableDirectoryAttributes = FileAttributes.ReadOnly | FileAttributes.Hidden
+        | FileAttributes.System | FileAttributes.Archive | FileAttributes.NotContentIndexed;
     private static readonly TimeSpan DirectoryMoveRetryDelay = TimeSpan.FromMilliseconds(50);
 
     public static Task CopyAsync(string sourcePath, string destinationPath, bool isDirectory,
@@ -21,7 +23,7 @@ internal static class SafeFileOps
         cancellationToken.ThrowIfCancellationRequested();
         sourcePath = Path.GetFullPath(sourcePath);
         destinationPath = Path.GetFullPath(destinationPath);
-        ValidateEntryIsNotReparsePoint(sourcePath);
+        GetNonReparseAttributes(sourcePath);
         ValidateDestinationParent(Path.GetDirectoryName(destinationPath));
         if (IsSameOrDescendant(destinationPath, sourcePath))
             throw new InvalidOperationException(Strings.Get("AFileOrFolderCannotBeCopiedIntoItself"));
@@ -68,10 +70,11 @@ internal static class SafeFileOps
         string destinationPath,
         bool isDirectory,
         CancellationToken cancellationToken = default,
-        Guid? operationId = null)
+        Guid? operationId = null,
+        bool rejectNestedReparsePoints = false)
     {
         return Task.Run(
-            () => Move(sourcePath, destinationPath, isDirectory, cancellationToken, operationId),
+            () => Move(sourcePath, destinationPath, isDirectory, cancellationToken, operationId, rejectNestedReparsePoints),
             cancellationToken);
     }
 
@@ -80,7 +83,8 @@ internal static class SafeFileOps
         string destinationPath,
         bool isDirectory,
         CancellationToken cancellationToken = default,
-        Guid? operationId = null)
+        Guid? operationId = null,
+        bool rejectNestedReparsePoints = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -110,7 +114,7 @@ internal static class SafeFileOps
             throw new FileNotFoundException("Source file does not exist.", sourcePath);
         }
 
-        ValidateEntryIsNotReparsePoint(sourcePath);
+        GetNonReparseAttributes(sourcePath);
 
         if (File.Exists(destinationPath) || Directory.Exists(destinationPath))
         {
@@ -125,6 +129,16 @@ internal static class SafeFileOps
 
         if (AreSameVolume(sourcePath, destinationPath))
         {
+            if (isDirectory && rejectNestedReparsePoints)
+            {
+                // A rename bypasses the checks performed by the copy fallback.
+                // Drain the traversal without building a snapshot for this fast path.
+                foreach (var _ in EnumerateSafeDirectoryTree(sourcePath, cancellationToken))
+                {
+                }
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+
             try
             {
                 if (isDirectory)
@@ -176,7 +190,7 @@ internal static class SafeFileOps
         // unsupported device namespaces before copying or removing any entry.
         PathSafety.GetComparisonPath(sourcePath);
         PathSafety.GetComparisonPath(destinationPath);
-        ValidateEntryIsNotReparsePoint(sourcePath);
+        GetNonReparseAttributes(sourcePath);
         ValidateDestinationParent(Path.GetDirectoryName(destinationPath));
 
         if (isDirectory && IsSameOrDescendant(destinationPath, sourcePath))
@@ -421,23 +435,45 @@ internal static class SafeFileOps
 
     private static void CopyDirectory(string sourceDir, string destinationDir, CancellationToken cancellationToken)
     {
-        ValidateEntryIsNotReparsePoint(sourceDir);
+        var attributes = GetNonReparseAttributes(sourceDir);
+        var lastWriteTimeUtc = Directory.GetLastWriteTimeUtc(sourceDir);
         Directory.CreateDirectory(destinationDir);
 
-        foreach (var file in Directory.GetFiles(sourceDir))
+        foreach (var entry in Directory.EnumerateFileSystemEntries(sourceDir))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            ValidateEntryIsNotReparsePoint(file);
-            var targetFile = Path.Combine(destinationDir, Path.GetFileName(file));
-            File.Copy(file, targetFile, overwrite: false);
+            var target = Path.Combine(destinationDir, Path.GetFileName(entry));
+            if ((GetNonReparseAttributes(entry) & FileAttributes.Directory) != 0)
+                CopyDirectory(entry, target, cancellationToken);
+            else
+                File.Copy(entry, target, overwrite: false);
         }
 
-        foreach (var directory in Directory.GetDirectories(sourceDir))
+        // Creating children changes the directory timestamp. Apply the metadata
+        // after population so the destination also stays writable while copying.
+        Directory.SetLastWriteTimeUtc(destinationDir, lastWriteTimeUtc);
+        var destinationAttributes = attributes & CopyableDirectoryAttributes;
+        if (destinationAttributes != 0)
+            File.SetAttributes(destinationDir, destinationAttributes);
+    }
+
+    private static IEnumerable<(string Path, FileAttributes Attributes)> EnumerateSafeDirectoryTree(
+        string rootPath, CancellationToken cancellationToken)
+    {
+        var directories = new Stack<string>();
+        directories.Push(rootPath);
+        while (directories.TryPop(out var directory))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            ValidateEntryIsNotReparsePoint(directory);
-            var targetSubDir = Path.Combine(destinationDir, Path.GetFileName(directory));
-            CopyDirectory(directory, targetSubDir, cancellationToken);
+            foreach (var entry in Directory.EnumerateFileSystemEntries(directory))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var attributes = GetNonReparseAttributes(entry);
+                if ((attributes & FileAttributes.Directory) != 0)
+                    directories.Push(entry);
+
+                yield return (entry, attributes);
+            }
         }
     }
 
@@ -445,19 +481,12 @@ internal static class SafeFileOps
         string rootPath,
         CancellationToken cancellationToken)
     {
-        ValidateEntryIsNotReparsePoint(rootPath);
+        GetNonReparseAttributes(rootPath);
         var files = new Dictionary<string, FileSnapshot>(StringComparer.OrdinalIgnoreCase);
         var directories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var entry in Directory.EnumerateFileSystemEntries(rootPath, "*", SearchOption.AllDirectories))
+        foreach (var (entry, attributes) in EnumerateSafeDirectoryTree(rootPath, cancellationToken))
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var attributes = File.GetAttributes(entry);
-            if ((attributes & FileAttributes.ReparsePoint) != 0)
-            {
-                throw new IOException($"Reparse points are not supported: {entry}");
-            }
-
             var relativePath = Path.GetRelativePath(rootPath, entry);
             if ((attributes & FileAttributes.Directory) != 0)
             {
@@ -605,12 +634,15 @@ internal static class SafeFileOps
         }
     }
 
-    private static void ValidateEntryIsNotReparsePoint(string path)
+    private static FileAttributes GetNonReparseAttributes(string path)
     {
-        if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+        var attributes = File.GetAttributes(path);
+        if ((attributes & FileAttributes.ReparsePoint) != 0)
         {
             throw new IOException($"Reparse points are not supported: {path}");
         }
+
+        return attributes;
     }
 
     private static Dictionary<string, FileAttributes> CaptureAttributes(string path, bool isDirectory)
@@ -722,14 +754,14 @@ internal static class SafeFileOps
         {
             if (Directory.Exists(path))
             {
-                ValidateEntryIsNotReparsePoint(path);
+                GetNonReparseAttributes(path);
                 ClearReadOnlyAttributes(path, isDirectory: true);
                 Directory.Delete(path, recursive: true);
             }
         }
         else if (File.Exists(path))
         {
-            ValidateEntryIsNotReparsePoint(path);
+            GetNonReparseAttributes(path);
             ClearReadOnlyAttribute(path);
             File.Delete(path);
         }

@@ -135,6 +135,51 @@ public sealed class SafeFileOpsTests
         Assert.Empty(Directory.GetDirectories(workspace.Root, "*.witchdrawer-*.moving"));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CopyDirectory_PreservesFolderAttributesAndLastWriteTime(bool move)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        using var workspace = new TempWorkspace();
+        var source = workspace.CreateDirectory("source-dir");
+        var sourceChild = Directory.CreateDirectory(Path.Combine(source, "child")).FullName;
+        File.WriteAllText(Path.Combine(sourceChild, "nested.txt"), "payload");
+        var rootTimestamp = new DateTime(2024, 1, 2, 3, 4, 6, DateTimeKind.Utc);
+        var childTimestamp = new DateTime(2024, 5, 6, 7, 8, 10, DateTimeKind.Utc);
+        const FileAttributes expectedAttributes = FileAttributes.Hidden | FileAttributes.ReadOnly;
+        Directory.SetLastWriteTimeUtc(sourceChild, childTimestamp);
+        File.SetAttributes(sourceChild, expectedAttributes);
+        Directory.SetLastWriteTimeUtc(source, rootTimestamp);
+        File.SetAttributes(source, expectedAttributes);
+
+        var destination = Path.Combine(workspace.Root, "destination-dir");
+        var destinationChild = Path.Combine(destination, "child");
+        try
+        {
+            if (move)
+                SafeFileOps.CopyThenDelete(source, destination, isDirectory: true, CancellationToken.None);
+            else
+                await SafeFileOps.CopyAsync(source, destination, isDirectory: true);
+
+            Assert.Equal(!move, Directory.Exists(source));
+            Assert.Equal("payload", File.ReadAllText(Path.Combine(destinationChild, "nested.txt")));
+            Assert.Equal(rootTimestamp, Directory.GetLastWriteTimeUtc(destination));
+            Assert.Equal(childTimestamp, Directory.GetLastWriteTimeUtc(destinationChild));
+            Assert.Equal(expectedAttributes, File.GetAttributes(destination) & expectedAttributes);
+            Assert.Equal(expectedAttributes, File.GetAttributes(destinationChild) & expectedAttributes);
+        }
+        finally
+        {
+            foreach (var path in new[] { sourceChild, source, destinationChild, destination })
+            {
+                if (Directory.Exists(path))
+                    File.SetAttributes(path, FileAttributes.Normal);
+            }
+        }
+    }
+
     [Fact]
     public async Task CopyThenDelete_DirectoryTemporarilyLockedForRename_RetriesAndCompletes()
     {

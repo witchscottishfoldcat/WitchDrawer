@@ -108,6 +108,52 @@ public sealed class QuickPanelIncrementalRefreshTests
             => request.Affects(viewModel.BoxId) ? viewModel.LoadAsync() : Task.CompletedTask;
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RefreshDuringCrossBoxMoveKeepsOneRowAndAllowsSubsequentRefresh(bool refreshBothBoxes)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "WitchDrawer.QuickPanelRefreshTests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(Path.Combine(root, "data"));
+            var drawer = new DrawerService(paths, new DrawerRepository(paths.DatabasePath));
+            await drawer.InitializeAsync();
+            var source = await drawer.CreateBoxAsync("Source", BoxType.Normal);
+            var path = Path.Combine(root, "payload.txt");
+            await File.WriteAllTextAsync(path, "payload");
+            var item = await drawer.ImportPathAsync(source.Id, path);
+            var settings = new DelayedStyleSettings();
+            var logger = new RecordingLogger();
+            var panel = new QuickPanelViewModel(drawer, new NoOpFileLauncher(), logger,
+                new BoxVisualStyleStore(settings, logger));
+            await panel.EnsureLoadedAsync();
+
+            var target = await drawer.CreateBoxAsync("Target", BoxType.Normal);
+            settings.DelayedKey = BoxVisualStyleStore.GetSettingKey(target.Id);
+            var refresh = panel.RefreshContentAsync(new(refreshBothBoxes ? [source.Id, target.Id] : [target.Id]));
+            try
+            {
+                await settings.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                await drawer.MoveItemToBoxAsync(item.Id, target.Id);
+            }
+            finally
+            {
+                settings.Resume.TrySetResult();
+                await refresh;
+            }
+
+            var moved = Assert.Single(panel.Items);
+            Assert.Equal(item.Id, moved.Id);
+            Assert.Equal(target.Id, moved.Model.BoxId);
+
+            await panel.RefreshContentAsync(new([source.Id, target.Id]));
+            Assert.Same(moved, Assert.Single(panel.Items));
+            Assert.Null(logger.LastError);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
+    }
+
     [Fact]
     public async Task RefreshBoxAsync_ReplacesOnlyTheAffectedBoxItems()
     {
@@ -173,13 +219,40 @@ public sealed class QuickPanelIncrementalRefreshTests
 
     private sealed class RecordingLogger : IAppLogger
     {
+        public Exception? LastError { get; private set; }
+
         public void Info(string message)
         {
         }
 
         public void Error(Exception exception, string message)
         {
+            LastError = exception;
         }
+    }
+
+    private sealed class DelayedStyleSettings : ISettingsStore
+    {
+        public string? DelayedKey { get; set; }
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<string?> GetSettingAsync(string key, CancellationToken cancellationToken = default)
+        {
+            if (key == DelayedKey)
+            {
+                Entered.TrySetResult();
+                await Resume.Task.WaitAsync(cancellationToken);
+            }
+            return null;
+        }
+
+        public Task<IReadOnlyDictionary<string, string>> GetAllSettingsAsync(CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task SetSettingAsync(string key, string value, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task<bool> DeleteSettingAsync(string key, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
     }
 
     private sealed class NoOpFileLauncher : IFileLauncher

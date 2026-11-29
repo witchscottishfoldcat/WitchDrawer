@@ -1,6 +1,7 @@
 using System.IO;
 using System.IO.Compression;
 using System.Runtime.Loader;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Windows;
@@ -10,6 +11,7 @@ using WitchDrawer.App.Plugins;
 using WitchDrawer.Core;
 using WitchDrawer.Core.Logging;
 using WitchDrawer.Core.Plugins;
+using WitchDrawer.Native.Windows;
 using WitchDrawer.PluginSdk;
 
 namespace WitchDrawer.App.Tests;
@@ -119,6 +121,130 @@ public sealed class PluginRuntimeTests : IDisposable
         }
         finally { await restored.ShutdownAsync(); }
     });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task WidgetPlacementUsesMonitorWorkArea(bool monitorRemoved) => OnStaAsync(async () =>
+    {
+        var upperRightMonitor = new Rect(650, 0, 650, 650);
+        var lowerLeftMonitor = new Rect(0, 200, 650, 500);
+        // The saved origin is in the gap above the left monitor in the staggered layout.
+        var workArea = monitorRemoved ? new Rect(0, 0, 650, 700) : lowerLeftMonitor;
+        var rendered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource? layoutRead = null;
+        var widget = new WidgetWindow(new InstalledPlugin { Left = 40, Top = 30, Width = 180, Height = 100 },
+            new TextBlock { Text = "Test widget" }, (_, _) =>
+            {
+                layoutRead?.TrySetResult();
+                return workArea;
+            });
+        widget.ContentRendered += (_, _) => rendered.TrySetResult();
+        try
+        {
+            widget.Show();
+            await rendered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            AssertWithinWorkArea();
+
+            if (monitorRemoved)
+            {
+                workArea = upperRightMonitor;
+                layoutRead = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                SendMessageW(widget.NativeHandle, 0x007E, 0, 0); // WM_DISPLAYCHANGE
+                await layoutRead.Task.WaitAsync(TimeSpan.FromSeconds(3));
+                AssertWithinWorkArea();
+            }
+        }
+        finally { widget.ForceClose(); }
+
+        void AssertWithinWorkArea()
+        {
+            Assert.True(User32Interop.GetWindowRect(widget.NativeHandle, out var nativeRect));
+            var bounds = new Rect(new Point(nativeRect.Left, nativeRect.Top), new Point(nativeRect.Right, nativeRect.Bottom));
+            Assert.True(workArea.Contains(bounds), $"Widget bounds {bounds} are outside the monitor work area {workArea}.");
+        }
+    });
+
+    [Fact]
+    public Task WidgetRestoresPreferredPositionAfterReconnectAndRestartWhileUndocked() => OnStaAsync(async () =>
+    {
+        using var service = Service();
+        var id = (await InstallClockAsync(service)).Manifest.Id;
+        var primary = new Rect(0, 0, 650, 700);
+        var secondary = new Rect(650, 0, 650, 650);
+        var preferred = new Point(700, 80);
+        await service.SavePreferredLayoutAsync(id, 480, 60, 180, 100, (int)preferred.X, (int)preferred.Y);
+        var docked = true;
+        WidgetWindow? widget = null;
+        TaskCompletionSource? renderCompleted = null;
+        TaskCompletionSource? layoutCompleted = null;
+
+        PluginRuntime CreateRuntime() => new(service, NullAppLogger.Instance, Dispatcher.CurrentDispatcher,
+            (installed, content) =>
+            {
+                widget = new WidgetWindow(installed, content, (handle, preferredPoint) =>
+                {
+                    layoutCompleted?.TrySetResult();
+                    var x = preferredPoint?.X ?? ReadBounds(handle).X;
+                    return docked && x >= secondary.Left ? secondary : primary;
+                });
+                widget.ContentRendered += (_, _) => renderCompleted?.TrySetResult();
+                return widget;
+            });
+
+        var runtime = CreateRuntime();
+        try
+        {
+            await EnableWidgetAsync(runtime);
+            Assert.Equal(preferred, ReadBounds(widget!.NativeHandle).TopLeft);
+            await ChangeDisplayAsync(connected: false);
+            Assert.True(primary.Contains(ReadBounds(widget.NativeHandle)));
+            await ChangeDisplayAsync(connected: true);
+            Assert.Equal(preferred, ReadBounds(widget.NativeHandle).TopLeft);
+            await ChangeDisplayAsync(connected: false);
+            Assert.True(primary.Contains(ReadBounds(widget.NativeHandle)));
+        }
+        finally { await runtime.ShutdownAsync(); }
+
+        var saved = Assert.Single(await service.GetInstalledAsync());
+        Assert.Equal((480d, 60d), (saved.Left!.Value, saved.Top!.Value));
+        Assert.Equal(((int)preferred.X, (int)preferred.Y), (saved.LeftPixels!.Value, saved.TopPixels!.Value));
+
+        var restarted = CreateRuntime();
+        try
+        {
+            await EnableWidgetAsync(restarted);
+            Assert.True(primary.Contains(ReadBounds(widget!.NativeHandle)));
+            await ChangeDisplayAsync(connected: true);
+            Assert.Equal(preferred, ReadBounds(widget.NativeHandle).TopLeft);
+        }
+        finally { await restarted.ShutdownAsync(); }
+
+        async Task EnableWidgetAsync(PluginRuntime target)
+        {
+            renderCompleted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            await target.EnableAsync(id);
+            await renderCompleted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+
+        async Task ChangeDisplayAsync(bool connected)
+        {
+            docked = connected;
+            layoutCompleted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            SendMessageW(widget!.NativeHandle, 0x007E, 0, 0); // WM_DISPLAYCHANGE
+            await layoutCompleted.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            layoutCompleted = null;
+        }
+
+        static Rect ReadBounds(nint handle)
+        {
+            Assert.True(User32Interop.GetWindowRect(handle, out var bounds));
+            return new Rect(new Point(bounds.Left, bounds.Top), new Point(bounds.Right, bounds.Bottom));
+        }
+    });
+
+    [DllImport("user32.dll")]
+    private static extern nint SendMessageW(nint hwnd, int message, nint wordParameter, nint longParameter);
 
     [Fact]
     public Task PerformanceSamplesOffUiAndDisposeStopsItsWorker() => OnStaAsync(async () =>

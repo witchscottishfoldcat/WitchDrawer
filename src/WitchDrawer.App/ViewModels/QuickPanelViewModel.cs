@@ -20,6 +20,7 @@ public sealed class QuickPanelViewModel : LocalizedObservableObject, IBoxContent
     private readonly BoxVisualStyleStore _boxVisualStyleStore;
     private readonly Func<Task<IReadOnlyList<DrawerItem>>>? _loadItemsOverride;
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
+    private int _openingItem;
     private bool _hasLoaded;
     private bool _firstLoadInProgress;
     private bool _refreshPendingDuringFirstLoad;
@@ -50,7 +51,7 @@ public sealed class QuickPanelViewModel : LocalizedObservableObject, IBoxContent
         _logger = logger;
         _boxVisualStyleStore = boxVisualStyleStore;
         _loadItemsOverride = loadItemsOverride;
-        OpenItemCommand = new AsyncRelayCommand<DrawerItemViewModel?>(OpenItemAsync);
+        OpenItemCommand = new AsyncRelayCommand<DrawerItemViewModel?>(TryOpenItemAsync);
     }
 
     public ResettableObservableCollection<DrawerItemViewModel> Items { get; } = [];
@@ -253,35 +254,41 @@ public sealed class QuickPanelViewModel : LocalizedObservableObject, IBoxContent
         {
             var boxes = await _drawerService.GetBoxesAsync();
             var affected = boxIds.ToHashSet();
-            var existingById = _allItems
-                .Where(item => affected.Contains(item.Model.BoxId))
-                .ToDictionary(item => item.Id);
-            var retainedItems = _allItems
-                .Where(item => !affected.Contains(item.Model.BoxId))
-                .ToList();
+            var existingById = new Dictionary<Guid, DrawerItemViewModel>();
+            var itemsById = new Dictionary<Guid, DrawerItemViewModel>();
+            foreach (var item in _allItems)
+            {
+                if (affected.Contains(item.Model.BoxId))
+                    existingById[item.Id] = item;
+                else
+                    itemsById[item.Id] = item;
+            }
 
+            var presentations = new Dictionary<Guid, (string Name, bool Pixelated, int IconPixelSize)>();
             foreach (var box in boxes.Where(candidate => affected.Contains(candidate.Id)))
             {
                 var visualStyle = await _boxVisualStyleStore.LoadAsync(box);
-                var items = await _drawerService.GetItemsAsync(box.Id);
-                var isPixelated = visualStyle == BoxVisualStyle.Pixel;
-                var iconPixelSize = GetIconPixelSize(isPixelated);
-                foreach (var item in items)
+                var pixelated = visualStyle == BoxVisualStyle.Pixel;
+                presentations.Add(box.Id, (box.Name, pixelated, GetIconPixelSize(pixelated)));
+            }
+
+            // Use one database snapshot for the affected boxes. A row read from the
+            // destination also supersedes any stale copy retained from another box.
+            foreach (var item in await _drawerService.GetItemsForBoxesAsync(presentations.Keys))
+            {
+                var (name, pixelated, iconPixelSize) = presentations[item.BoxId];
+                if (existingById.TryGetValue(item.Id, out var existing) && existing.Model == item)
                 {
-                    if (existingById.TryGetValue(item.Id, out var existing) && existing.Model == item)
-                    {
-                        existing.UpdateBoxPresentation(box.Name, isPixelated, iconPixelSize);
-                        retainedItems.Add(existing);
-                    }
-                    else retainedItems.Add(new DrawerItemViewModel(
-                        item, box.Name, isPixelated, iconPixelSize, _logger));
+                    existing.UpdateBoxPresentation(name, pixelated, iconPixelSize);
+                    itemsById[item.Id] = existing;
                 }
+                else itemsById[item.Id] = new DrawerItemViewModel(item, name, pixelated, iconPixelSize, _logger);
             }
 
             var boxOrder = boxes
                 .Select((candidate, index) => (candidate.Id, Index: index))
                 .ToDictionary(entry => entry.Id, entry => entry.Index);
-            _allItems = retainedItems
+            _allItems = itemsById.Values
                 .OrderBy(item => boxOrder.GetValueOrDefault(item.Model.BoxId, int.MaxValue))
                 .ThenBy(item => item.Model.SortOrder)
                 .ToList();
@@ -313,22 +320,28 @@ public sealed class QuickPanelViewModel : LocalizedObservableObject, IBoxContent
         return double.IsFinite(value) && value > 0 ? value : 1;
     }
 
-    private async Task OpenItemAsync(DrawerItemViewModel? item)
+    internal async Task<bool> TryOpenItemAsync(DrawerItemViewModel? item)
     {
-        if (item is null)
+        if (item is null || Interlocked.Exchange(ref _openingItem, 1) != 0)
         {
-            return;
+            return false;
         }
 
         try
         {
             await _drawerService.OpenItemAsync(item.Id, _launcher);
             StatusText = Strings.Format("Opened", item.DisplayName);
+            return true;
         }
         catch (Exception exception)
         {
             _logger.Error(exception, "Failed to open item from quick panel.");
             StatusText = exception.Message;
+            return false;
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _openingItem, 0);
         }
     }
 

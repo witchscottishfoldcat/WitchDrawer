@@ -11,7 +11,8 @@ using WitchDrawer.Native.Windows;
 namespace WitchDrawer.App.Plugins;
 
 /// <summary>UI lifecycle only; package and state mutations always go through Core.</summary>
-internal sealed class PluginRuntime(PluginService service, IAppLogger logger, Dispatcher dispatcher)
+internal sealed class PluginRuntime(PluginService service, IAppLogger logger, Dispatcher dispatcher,
+    Func<InstalledPlugin, FrameworkElement, WidgetWindow>? createWindow = null)
 {
     private sealed record Session(IWidgetPlugin Plugin, PluginLoadContext Context, WidgetWindow Window);
     private readonly Dictionary<string, Session> _sessions = [];
@@ -72,7 +73,7 @@ internal sealed class PluginRuntime(PluginService service, IAppLogger logger, Di
                             FireAndForget.Run(HandleFaultAsync(id, exception), logger, "Plugin fault cleanup failed.");
                     }), () => Strings.Culture);
                 var view = plugin.CreateView(settings) ?? throw new InvalidOperationException("Plugin returned no view.");
-                window = new WidgetWindow(installed, view);
+                window = createWindow?.Invoke(installed, view) ?? new WidgetWindow(installed, view);
                 window.CloseRequested += () => FireAndForget.Run(DisableAsync(id), logger, "Plugin disable failed.");
                 window.LayoutChanged += () => FireAndForget.Run(SaveLayoutAsync(id, window), logger, "Plugin layout save failed.");
                 window.DesktopChanged += () => _updates?.Request();
@@ -185,10 +186,15 @@ internal sealed class PluginRuntime(PluginService service, IAppLogger logger, Di
         _updates?.Dispose(); _updates = null;
     }
 
-    private Task SaveLayoutAsync(string id, WidgetWindow window) =>
-        service.SaveLayoutAsync(id, window.Left, window.Top,
+    private Task SaveLayoutAsync(string id, WidgetWindow window)
+    {
+        var origin = window.PreferredOriginDip;
+        var pixels = window.PreferredOriginPixels;
+        return service.SavePreferredLayoutAsync(id, origin.X, origin.Y,
             window.SizeToContent == SizeToContent.Manual ? window.Width : window.ActualWidth,
-            window.SizeToContent == SizeToContent.Manual ? window.Height : window.ActualHeight);
+            window.SizeToContent == SizeToContent.Manual ? window.Height : window.ActualHeight,
+            pixels?.X, pixels?.Y);
+    }
 
     public async Task ShutdownAsync()
     {

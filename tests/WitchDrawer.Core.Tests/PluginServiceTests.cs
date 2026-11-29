@@ -62,13 +62,85 @@ public sealed class PluginServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task OversizedSettingsUpdatePreservesLastReadableInstallationState()
+    {
+        using var service = Service();
+        var largeSettings = Enumerable.Range(0, 100).ToDictionary(i => $"key{i}", _ => new string('字', 4000));
+        var ids = Enumerable.Range(0, 4).Select(i => $"tests.clock{i}").ToArray();
+        foreach (var id in ids)
+        {
+            var package = Package(Manifest() with { Id = id });
+            await service.InstallLocalAsync(package, Hash(package));
+        }
+        foreach (var id in ids.Take(3))
+            await service.SaveSettingsAsync(id, largeSettings);
+        await service.SaveSettingsAsync(ids[3], new Dictionary<string, string> { ["previous"] = "value" });
+
+        var statePath = Path.Combine(_root, "Plugins", "installed.json");
+        var before = await File.ReadAllBytesAsync(statePath);
+        await Assert.ThrowsAsync<InvalidDataException>(() => service.SaveSettingsAsync(ids[3], largeSettings));
+
+        var after = await File.ReadAllBytesAsync(statePath);
+        Assert.True(before.AsSpan().SequenceEqual(after));
+        using var reopened = Service();
+        var installed = await reopened.GetInstalledAsync();
+        Assert.Equal(4, installed.Count);
+        Assert.Equal("value", installed.Single(plugin => plugin.Manifest.Id == ids[3]).Settings["previous"]);
+    }
+
+    [Fact]
+    public async Task FullLegacyIndexCanSaveLayoutDisableAndUninstallWithoutLosingOtherSettings()
+    {
+        const int maxStateBytes = 8 * 1024 * 1024;
+        const string activeId = "tests.clock3";
+        using var service = Service();
+        var plugins = new List<InstalledPlugin>();
+        var text = new string('字', 4000);
+        for (var i = 0; i < 4; i++)
+        {
+            var package = Package(Manifest() with { Id = $"tests.clock{i}" });
+            var plugin = await service.InstallLocalAsync(package, Hash(package));
+            plugins.Add(plugin with
+            {
+                Enabled = i == 3,
+                Settings = Enumerable.Range(0, i == 3 ? 49 : 100).ToDictionary(key => $"key{key}", _ => text)
+            });
+        }
+        var state = new PluginState { Plugins = plugins };
+        var lastSettings = plugins[3].Settings;
+        lastSettings["padding"] = "";
+        var paddingBytes = maxStateBytes - JsonSerializer.SerializeToUtf8Bytes(state, PluginJson.Options).Length;
+        lastSettings["padding"] = new string('字', paddingBytes / 6) + new string('a', paddingBytes % 6);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(state, PluginJson.Options);
+        Assert.Equal(maxStateBytes, bytes.Length);
+        await File.WriteAllBytesAsync(Path.Combine(_root, "Plugins", "installed.json"), bytes);
+
+        await service.SavePreferredLayoutAsync(activeId, -2345.125, 3567.125, 600.25, 400.25, -3067, 4756);
+        await service.SetEnabledAsync(activeId, false);
+        var disabled = (await service.GetInstalledAsync()).Single(plugin => plugin.Manifest.Id == activeId);
+        Assert.False(disabled.Enabled);
+        Assert.Equal(-3067, disabled.LeftPixels);
+        Assert.Equal(4756, disabled.TopPixels);
+
+        await service.UninstallAsync(activeId);
+        using var reopened = Service();
+        var remaining = await reopened.GetInstalledAsync();
+        Assert.Equal(3, remaining.Count);
+        Assert.All(remaining, plugin =>
+        {
+            Assert.Equal(100, plugin.Settings.Count);
+            Assert.Equal(text, plugin.Settings["key99"]);
+        });
+    }
+
+    [Fact]
     public async Task UpdatePreservesSettingsAndPositionAndFailureKeepsOldVersion()
     {
         using var service = Service();
         var first = Package(Manifest());
         await service.InstallLocalAsync(first, Hash(first));
         await service.SaveSettingsAsync("tests.clock", new Dictionary<string, string> { ["key"] = "value" });
-        await service.SaveLayoutAsync("tests.clock", 123, 456, 450, 210);
+        await service.SavePreferredLayoutAsync("tests.clock", 123, 456, 450, 210, 184, 684);
         var invalid = Package(Manifest("1.1.0"), ("../outside.txt", [8], 0));
         await Assert.ThrowsAsync<InvalidDataException>(() => service.InstallLocalAsync(invalid, Hash(invalid)));
         var unchanged = Assert.Single(await service.GetInstalledAsync());
@@ -82,6 +154,8 @@ public sealed class PluginServiceTests : IDisposable
         Assert.Equal("value", updated.Settings["key"]);
         Assert.Equal(123, updated.Left);
         Assert.Equal(456, updated.Top);
+        Assert.Equal(184, updated.LeftPixels);
+        Assert.Equal(684, updated.TopPixels);
         Assert.Equal(450, updated.Width);
         Assert.Equal(210, updated.Height);
         Assert.Equal("1.1.0", Assert.Single(await service.GetInstalledAsync()).Manifest.Version);

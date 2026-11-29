@@ -137,12 +137,14 @@ public sealed class AutoHideRevealTests
         Assert.Empty(result);
     }
 
-    [Fact]
-    public void ComputeAutoHideReveal_IgnoresHoveredIdsOutsideBoxSet()
+    [Theory]
+    [InlineData(AutoHideRevealScope.HoveredBoxOnly)]
+    [InlineData(AutoHideRevealScope.AllBoxes)]
+    public void ComputeAutoHideReveal_IgnoresHoveredIdsOutsideBoxSet(AutoHideRevealScope scope)
     {
         var result = DesktopBoxManager.ComputeAutoHideReveal(
             new[] { BoxA },
-            Settings(isEnabled: true, 85, AutoHideRevealScope.HoveredBoxOnly),
+            Settings(isEnabled: true, 85, scope),
             hoveredBoxIds: [BoxC]);
 
         Assert.True(result.Count == 1);
