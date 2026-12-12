@@ -182,8 +182,10 @@ public sealed partial class DesktopBoxViewModel
         }
         catch (Exception exception)
         {
-            _logger.Error(exception, "Failed to delete desktop box item.");
+            if (exception is not OperationCanceledException)
+                _logger.Error(exception, "Failed to delete desktop box item.");
             StatusText = exception.Message;
+            FileMoveFailed?.Invoke(StatusText);
         }
         finally { IsBusy = false; }
     }

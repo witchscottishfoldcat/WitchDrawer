@@ -413,6 +413,8 @@ public sealed partial class DesktopBoxViewModel
         }
     }
 
+    internal event Action<string>? FileMoveFailed;
+
     public Task ImportPathsAsync(IEnumerable<string> paths)
     {
         return ImportPathsAsync(paths, null, null);
@@ -433,47 +435,39 @@ public sealed partial class DesktopBoxViewModel
             var reservedSlots = Items.Select(item => (item.GridColumn, item.GridRow)).ToHashSet();
             var nextColumn = startColumn ?? 0;
             var nextRow = startRow ?? 0;
-            using (_drawerService.Changes.BeginBatch())
+            var requests = new List<FileImportRequest>(pathList.Length);
+            foreach (var path in pathList)
             {
-                foreach (var path in pathList)
+                if (!IsFreeSort)
                 {
-                    if (!IsFreeSort)
-                    {
-                        // 排序模式：不写格位（显示位置由排序键决定），自由布局不受污染；
-                        // 固定盒容量硬约束仍然生效：装满即停止导入。
-                        if (IsFixedSize && Items.Count + importedIds.Count >= FixedCapacity)
-                        {
-                            break;
-                        }
-
-                        var sortedImport = await _drawerService.ImportPathAsync(BoxId, path, capacity: FixedCapacity);
-                        importedIds.Add(sortedImport.Id);
-                        await _shellChangeNotifier.NotifyItemImportedAsync(sortedImport, _logger);
-                        continue;
-                    }
-
-                    (int Column, int Row) slot;
-                    if (IsFixedSize)
-                    {
-                        // 硬约束：固定模式装满即停止导入，剩余文件保持原样。
-                        if (!TryFindFreeSlotInFixedBounds(nextColumn, nextRow, reservedSlots, out slot))
-                        {
-                            break;
-                        }
-                    }
-                    else
-                    {
-                        slot = FindFirstFreeSlot(nextColumn, nextRow, reservedSlots);
-                    }
-
-                    reservedSlots.Add(slot);
-                    var importedItem = await _drawerService.ImportPathAsync(BoxId, path, slot.Column, slot.Row, capacity: FixedCapacity);
-                    importedIds.Add(importedItem.Id);
-                    await _shellChangeNotifier.NotifyItemImportedAsync(importedItem, _logger);
-                    nextColumn = slot.Column + 1;
-                    nextRow = slot.Row;
+                    if (IsFixedSize && Items.Count + requests.Count >= FixedCapacity) break;
+                    requests.Add(new FileImportRequest(path));
+                    continue;
                 }
+
+                (int Column, int Row) slot;
+                if (IsFixedSize)
+                {
+                    if (!TryFindFreeSlotInFixedBounds(nextColumn, nextRow, reservedSlots, out slot)) break;
+                }
+                else
+                {
+                    slot = FindFirstFreeSlot(nextColumn, nextRow, reservedSlots);
+                }
+                reservedSlots.Add(slot);
+                requests.Add(new FileImportRequest(path, slot.Column, slot.Row));
+                nextColumn = slot.Column + 1;
+                nextRow = slot.Row;
             }
+
+            var result = await _drawerService.ImportPathsAsync(BoxId, requests, FixedCapacity);
+            foreach (var item in result.Imported)
+            {
+                importedIds.Add(item.Id);
+                await _shellChangeNotifier.NotifyItemImportedAsync(item, _logger);
+            }
+            if (result.Failure is not null)
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(result.Failure);
 
             await LoadAsync();
             StatusText = importedIds.Count < pathList.Length
@@ -485,7 +479,8 @@ public sealed partial class DesktopBoxViewModel
         }
         catch (Exception exception)
         {
-            _logger.Error(exception, "Failed to import into desktop box.");
+            if (exception is not OperationCanceledException)
+                _logger.Error(exception, "Failed to import into desktop box.");
             if (importedIds.Count > 0)
             {
                 try
@@ -497,7 +492,10 @@ public sealed partial class DesktopBoxViewModel
                     _logger.Error(refreshException, "Failed to refresh partially imported files.");
                 }
             }
-            StatusText = Strings.Format("AddedItemsRemainingFilesWereNotImported", importedIds.Count, exception.Message);
+            StatusText = exception is OperationCanceledException && importedIds.Count == 0
+                ? exception.Message
+                : Strings.Format("AddedItemsRemainingFilesWereNotImported", importedIds.Count, exception.Message);
+            FileMoveFailed?.Invoke(StatusText);
             return importedIds;
         }
         finally
@@ -616,6 +614,7 @@ public sealed partial class DesktopBoxViewModel
         {
             _logger.Error(exception, "Failed to export desktop box item.");
             StatusText = exception.Message;
+            FileMoveFailed?.Invoke(StatusText);
             return false;
         }
         finally

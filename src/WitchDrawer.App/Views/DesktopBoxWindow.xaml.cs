@@ -101,6 +101,7 @@ public partial class DesktopBoxWindow : Window
         _itemContextMenu = new DrawerItemContextMenuCoordinator(viewModel, ownerVisible: () => IsVisible);
         DataContext = viewModel;
         InitializeComponent();
+        viewModel.FileMoveFailed += ShowFileMoveNotice;
         _drawerPopupAnimation = new DrawerPopupAnimation(DrawerSecondaryPopupRoot, DrawerSecondaryPopupScale);
         SourceInitialized += OnSourceInitialized;
         Loaded += OnLoaded;
@@ -159,6 +160,7 @@ public partial class DesktopBoxWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        ViewModel.FileMoveFailed -= ShowFileMoveNotice;
         StopDisplayLayoutRecovery();
         CancelHoverRollUpTimers();
         ViewModel.Undo.Clear();

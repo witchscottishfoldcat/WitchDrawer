@@ -9,6 +9,18 @@ namespace WitchDrawer.App.Views;
 /// </summary>
 public partial class DesktopBoxWindow
 {
+    private int _noticeVersion;
+
+    private async void ShowFileMoveNotice(string message)
+    {
+        var version = ++_noticeVersion;
+        FileMoveNotice.Text = message;
+        FileMoveNotice.Visibility = Visibility.Visible;
+        await Task.Delay(TimeSpan.FromSeconds(5));
+        if (_noticeVersion == version)
+            FileMoveNotice.Visibility = Visibility.Collapsed;
+    }
+
     private void OnPreviewDragOver(object sender, DragEventArgs e)
     {
         // 紧跟 DragLeave 的 DragOver 说明只是 resize churn：取消待执行的复位。
@@ -26,7 +38,7 @@ public partial class DesktopBoxWindow
             AutoHideHoverEntered?.Invoke(this, EventArgs.Empty);
         }
 
-        if (ViewModel.IsTodoBox)
+        if (ViewModel.IsTodoBox || ViewModel.IsBusy)
         {
             ViewModel.IsDragOver = false;
             e.Effects = DragDropEffects.None;
@@ -127,7 +139,7 @@ public partial class DesktopBoxWindow
 
     private async void OnFilesDropped(object sender, DragEventArgs e)
     {
-        if (ViewModel.IsTodoBox)
+        if (ViewModel.IsTodoBox || ViewModel.IsBusy)
         {
             e.Effects = DragDropEffects.None;
             e.Handled = true;

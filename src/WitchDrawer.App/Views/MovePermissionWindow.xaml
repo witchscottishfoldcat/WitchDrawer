@@ -1,0 +1,67 @@
+<Window x:Class="WitchDrawer.App.Views.MovePermissionWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:loc="clr-namespace:WitchDrawer.App.Localization"
+        Title="{loc:Text MovePermissionRequired}" Icon="/Assets/app.png"
+        Width="422" SizeToContent="Height" WindowStartupLocation="CenterScreen"
+        WindowStyle="None" ResizeMode="NoResize" AllowsTransparency="True"
+        ShowInTaskbar="False" Background="Transparent" UseLayoutRounding="True"
+        FocusManager.FocusedElement="{Binding ElementName=CancelButton}">
+    <Border Margin="16" Padding="18,16" CornerRadius="14"
+            Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrushSoft}"
+            BorderThickness="1">
+        <Border.Effect>
+            <DropShadowEffect BlurRadius="16" ShadowDepth="4" Direction="270" Opacity="0.16" />
+        </Border.Effect>
+        <StackPanel>
+            <DockPanel Background="Transparent" MouseLeftButtonDown="OnHeaderMouseDown">
+                <Path Width="17" Height="19" Margin="0,0,9,0" Stretch="Uniform"
+                      Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.6"
+                      StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                      Data="M10,1 L18,4 V9 C18,14 15,18 10,20 C5,18 2,14 2,9 V4 Z M6.5,10 L9,12.5 L13.5,8" />
+                <TextBlock x:Name="ItemCount" DockPanel.Dock="Right" VerticalAlignment="Center"
+                           Foreground="{DynamicResource TextMutedBrush}" FontSize="12" />
+                <TextBlock Text="{loc:Text MovePermissionRequired}" VerticalAlignment="Center"
+                           Foreground="{DynamicResource TextPrimaryBrush}" FontSize="14" FontWeight="SemiBold" />
+            </DockPanel>
+
+            <Border Background="{DynamicResource PanelAltBrush}" CornerRadius="9" Margin="0,14,0,0" Padding="0,3">
+                <ListBox x:Name="Sources" Style="{StaticResource SmoothListBoxStyle}" MaxHeight="184"
+                         Focusable="False" IsTabStop="False" KeyboardNavigation.TabNavigation="None">
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem">
+                            <Setter Property="Focusable" Value="False" />
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="ListBoxItem">
+                                        <ContentPresenter Margin="12,6" />
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel ToolTip="{Binding FullPath}" Background="Transparent">
+                                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" FontSize="13" FontWeight="Medium" />
+                                <TextBlock Text="{Binding Directory}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"
+                                           Foreground="{DynamicResource TextMutedBrush}" FontSize="11.5" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </Border>
+
+            <TextBlock x:Name="PublicDesktopWarning" Text="{loc:Text PublicDesktopMoveWarning}"
+                       Margin="0,10,0,0" TextWrapping="Wrap" FontSize="12" LineHeight="18"
+                       Foreground="{DynamicResource TextMutedBrush}" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+                <Button x:Name="CancelButton" Content="{loc:Text Cancel}" IsCancel="True"
+                        Style="{StaticResource GhostButtonStyle}" MinWidth="64" Margin="0,0,6,0" Padding="12,5" />
+                <Button x:Name="AllowButton" Content="{loc:Text AllowMove}" Click="OnAllowMove"
+                        Style="{StaticResource PrimaryButtonStyle}" MinWidth="88" Padding="14,5" />
+            </StackPanel>
+        </StackPanel>
+    </Border>
+</Window>

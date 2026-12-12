@@ -12,6 +12,7 @@ using WitchDrawer.App.Infrastructure;
 using WitchDrawer.App.ViewModels;
 using WitchDrawer.App.Views;
 using WitchDrawer.Core;
+using WitchDrawer.Core.Abstractions;
 using WitchDrawer.Core.Logging;
 using WitchDrawer.Core.Services;
 using WitchDrawer.Core.Storage;
@@ -115,7 +116,8 @@ public partial class App : Application
             startupTimer.Mark("启动快捷方式迁移完成");
             var repository = new DrawerRepository(paths.DatabasePath);
             var changes = new BoxChangeNotifier(logger);
-            var drawerService = new DrawerService(paths, repository, changes);
+            var drawerService = new DrawerService(paths, repository, changes,
+                new WindowsAuthorizedFileMover(ConfirmSilentMove));
             var launcher = new ShellFileLauncher();
             var shellChangeNotifier = new ShellChangeNotifierService();
             var todoService = new TodoService(repository, changes: changes);
@@ -598,6 +600,25 @@ public partial class App : Application
         };
 
         _taskbarIcon.Show();
+    }
+
+    private bool ConfirmSilentMove(IReadOnlyList<FileMoveRequest> moves)
+    {
+        var desktop = Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory);
+        var sources = moves.Select(move => new MoveSource(move.SourcePath)).ToArray();
+        var fromPublicDesktop = sources.Any(source =>
+            string.Equals(source.Directory, desktop, StringComparison.OrdinalIgnoreCase));
+        return Dispatcher.Invoke(() =>
+        {
+            if (Volatile.Read(ref _shutdownStarted) != 0) return false;
+            var dialog = new MovePermissionWindow(sources, fromPublicDesktop);
+            if (_mainWindow is { IsVisible: true, IsActive: true, WindowState: not WindowState.Minimized })
+            {
+                dialog.Owner = _mainWindow;
+                dialog.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+            }
+            return dialog.ShowDialog() == true;
+        });
     }
 
     private static Task<bool> ConfirmUpdateAsync(UpdateCheckResult result)

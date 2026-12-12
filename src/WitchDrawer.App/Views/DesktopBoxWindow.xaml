@@ -640,6 +640,14 @@
                 </Thumb.Template>
             </Thumb>
 
+            <!-- Keep move failures visible without resizing a content-sized desktop box. -->
+            <Canvas Grid.RowSpan="2" Panel.ZIndex="30" IsHitTestVisible="False" Margin="5" ClipToBounds="True">
+                <TextBlock x:Name="FileMoveNotice" Canvas.Bottom="0" Visibility="Collapsed"
+                           Width="{Binding ActualWidth, RelativeSource={RelativeSource AncestorType=Canvas}}"
+                           Background="#EB252525" Foreground="White" FontSize="12" Padding="6,4"
+                           TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="64" />
+            </Canvas>
+
             <!-- 待办收纳盒：与文件盒共用原生桌面浮窗外壳，但拥有独立的持久化内容。 -->
             <Grid Grid.Row="1"
                   x:Name="TodoPanel"

@@ -33,6 +33,12 @@
   <data name="MovedTheBoxToTheCenterOfTheMain" xml:space="preserve">
     <value>Moved the box to the center of the main screen</value>
   </data>
+  <data name="MovePermissionRequired" xml:space="preserve"><value>Administrator permission required</value></data>
+  <data name="AllowMove" xml:space="preserve"><value>Allow move</value></data>
+  <data name="PublicDesktopMoveWarning" xml:space="preserve"><value>Moving items off the Public Desktop also removes their icons from other users’ desktops.</value></data>
+  <data name="MovePathsChanged" xml:space="preserve"><value>The file or destination changed. Refresh and try again.</value></data>
+  <data name="MoveNotCompleted" xml:space="preserve"><value>Move incomplete. Check the file location and permissions for {0}.</value></data>
+  <data name="MoveAuthorizationCanceled" xml:space="preserve"><value>Move authorization canceled.</value></data>
   <data name="RunningAsAdministratorWindowsRestrictsFileDropsFromWindows" xml:space="preserve">
     <value>Running as administrator: Windows restricts file drops from windows running with standard permissions.</value>
   </data>

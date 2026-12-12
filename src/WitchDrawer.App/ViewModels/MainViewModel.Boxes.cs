@@ -200,13 +200,15 @@ public sealed partial class MainViewModel
             Exception? importFailure = null;
             try
             {
-                using var batch = _drawerService.Changes.BeginBatch();
-                foreach (var path in pathsToImport)
+                var requests = pathsToImport.Select(path => new FileImportRequest(path)).ToArray();
+                var result = await _drawerService.ImportPathsAsync(selectedBox.Id, requests, capacity);
+                imported = result.Imported.Count;
+                foreach (var importedItem in result.Imported)
                 {
-                    var importedItem = await _drawerService.ImportPathAsync(selectedBox.Id, path, capacity: capacity);
-                    imported++;
                     await _shellChangeNotifier.NotifyItemImportedAsync(importedItem, _logger);
                 }
+                if (result.Failure is not null)
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(result.Failure);
             }
             catch (Exception exception)
             {

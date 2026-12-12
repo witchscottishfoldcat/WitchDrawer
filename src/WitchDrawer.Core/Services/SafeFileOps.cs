@@ -152,16 +152,43 @@ internal static class SafeFileOps
 
                 return;
             }
-            catch (IOException)
+            catch (IOException exception) when (exception.HResult != unchecked((int)0x80070005))
             {
-                // Fall through to copy+delete (cross-volume rename, locked intermediate paths, etc.).
-            }
-            catch (UnauthorizedAccessException)
-            {
+                // A mount point can cross volumes even with matching drive letters.
+                // Access denied must reach the caller before we start copying.
             }
         }
 
         CopyThenDelete(sourcePath, destinationPath, isDirectory, cancellationToken, operationId);
+    }
+
+    internal static void ValidateAuthorizedMove(string source, string target, bool isDirectory,
+        CancellationToken cancellationToken)
+    {
+        ValidateDestinationParent(Path.GetDirectoryName(target));
+        ValidateDestinationParent(Path.GetDirectoryName(source));
+        var attributes = GetNonReparseAttributes(source);
+        if (attributes.HasFlag(FileAttributes.Directory) != isDirectory || !IsMissing(target))
+            throw new IOException(Strings.Get("MovePathsChanged"));
+
+        if (isDirectory)
+        {
+            foreach (var _ in EnumerateSafeDirectoryTree(source, cancellationToken)) { }
+        }
+    }
+
+    // File.Exists also returns false for access failures, which cannot prove a move completed.
+    internal static bool IsMissing(string path)
+    {
+        try
+        {
+            File.GetAttributes(path);
+            return false;
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return true;
+        }
     }
 
     internal static bool AreSameVolume(string pathA, string pathB)

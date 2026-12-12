@@ -10,6 +10,7 @@ public sealed partial class DrawerService : ISettingsStore
 {
     private readonly AppPaths _paths;
     private readonly DrawerRepository _repository;
+    private readonly IAuthorizedFileMover? _authorizedMover;
     private readonly List<string> _recoveryWarnings = [];
     private volatile bool _retryPendingRecoveryOnRead;
     private readonly SemaphoreSlim _fileOperationGate = new(1, 1);
@@ -21,10 +22,12 @@ public sealed partial class DrawerService : ISettingsStore
 
     public IReadOnlyList<string> RecoveryWarnings => _recoveryWarnings;
 
-    public DrawerService(AppPaths paths, DrawerRepository repository, BoxChangeNotifier? changes = null)
+    public DrawerService(AppPaths paths, DrawerRepository repository, BoxChangeNotifier? changes = null,
+        IAuthorizedFileMover? authorizedMover = null)
     {
         _paths = paths;
         _repository = repository;
+        _authorizedMover = authorizedMover;
         Settings = new SettingsService(repository);
         Changes = changes ?? new BoxChangeNotifier();
     }
@@ -151,85 +154,109 @@ public sealed partial class DrawerService : ISettingsStore
         return box;
     }
 
-    public Task<DrawerItem> ImportPathAsync(
+    public async Task<DrawerItem> ImportPathAsync(
         Guid boxId,
         string sourcePath,
         int? gridColumn = null,
         int? gridRow = null,
         CancellationToken cancellationToken = default,
         int capacity = int.MaxValue)
-        => Task.Run(() => ImportPathCoreAsync(boxId, sourcePath, gridColumn, gridRow, cancellationToken, capacity), cancellationToken);
+    {
+        var result = await ImportPathsAsync(boxId, [new(sourcePath, gridColumn, gridRow)], capacity, cancellationToken);
+        if (result.Failure is not null)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(result.Failure);
+        return result.Imported.Single();
+    }
 
-    private async Task<DrawerItem> ImportPathCoreAsync(
-        Guid boxId, string sourcePath, int? gridColumn, int? gridRow, CancellationToken cancellationToken, int capacity)
+    public Task<FileImportResult> ImportPathsAsync(Guid boxId, IReadOnlyList<FileImportRequest> requests,
+        int capacity = int.MaxValue, CancellationToken cancellationToken = default)
+    {
+        var snapshot = requests.ToArray();
+        return Task.Run(() => ImportBatchAsync(boxId, snapshot, capacity, cancellationToken), cancellationToken);
+    }
+
+    private async Task<FileImportResult> ImportBatchAsync(Guid boxId, FileImportRequest[] requests,
+        int capacity, CancellationToken cancellationToken)
     {
         var box = await _repository.GetBoxAsync(boxId, cancellationToken)
             ?? throw new InvalidOperationException("Box does not exist.");
-
         if (box.Type == BoxType.Todo)
-        {
             throw new InvalidOperationException("Todo boxes do not accept files.");
-        }
 
+        var imported = new List<DrawerItem>();
+        var deferred = new List<PendingFileOperation>();
+        Exception? failure = null;
+        await _fileOperationGate.WaitAsync(cancellationToken);
+        try
+        {
+            var sortOrder = await _repository.GetNextItemSortOrderAsync(boxId, cancellationToken);
+            foreach (var request in requests)
+            {
+                try
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var item = CreateImportItem(box, request, sortOrder++);
+                    if (box.Type == BoxType.Mapping)
+                    {
+                        await _repository.AddItemAsync(item, cancellationToken);
+                        imported.Add(item);
+                        continue;
+                    }
+
+                    // A deferred source still exists on disk until the Shell batch is run.
+                    if (deferred.Any(move => IsSameOrDescendant(move.SourcePath, item.SourcePath!)
+                            || IsSameOrDescendant(item.SourcePath!, move.SourcePath)))
+                        throw new IOException(Strings.Get("MovePathsChanged"));
+
+                    var operation = new PendingFileOperation(Guid.NewGuid(), PendingFileOperationKind.Import,
+                        item.Id, item.SourcePath!, item.StoredPath!, item.ItemKind == ItemKind.Directory, item);
+                    var deferredCount = deferred.Count;
+                    var completed = await ExecuteJournaledOperationAsync(operation, cancellationToken,
+                        fileOperationGateHeld: true, capacity: capacity, deferred: deferred);
+                    if (deferred.Count == deferredCount)
+                        imported.Add(completed.ResultItem!);
+                }
+                catch (Exception exception)
+                {
+                    failure = exception;
+                    break;
+                }
+            }
+
+            if (deferred.Count > 0)
+            {
+                var moveFailure = await CompleteAuthorizedMovesAsync(deferred, imported, cancellationToken);
+                failure = moveFailure ?? failure;
+                imported.Sort((left, right) => left.SortOrder.CompareTo(right.SortOrder));
+            }
+        }
+        finally
+        {
+            _fileOperationGate.Release();
+            if (imported.Count > 0) Changes.Publish(boxId);
+        }
+        return new FileImportResult(imported, failure);
+    }
+
+    private DrawerItem CreateImportItem(Box box, FileImportRequest request, int sortOrder)
+    {
+        var source = Path.GetFullPath(request.Path);
+        if (box.Type != BoxType.Mapping)
+            ValidateImportSource(source);
+        source = PathSafety.GetFullExistingPath(source);
+        var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(source));
+        var kind = Directory.Exists(source) ? ItemKind.Directory : ItemKind.File;
+        string? target = null;
         if (box.Type != BoxType.Mapping)
         {
-            ValidateImportSource(Path.GetFullPath(sourcePath));
+            var root = box.StoragePath ?? Path.Combine(_paths.BoxesDirectory, box.Id.ToString("N"));
+            Directory.CreateDirectory(root);
+            target = Path.Combine(root, name);
+            PathSafety.EnsureChildPath(root, target);
         }
-        var fullSourcePath = PathSafety.GetFullExistingPath(sourcePath);
-        var isDirectory = Directory.Exists(fullSourcePath);
-        var itemKind = isDirectory ? ItemKind.Directory : ItemKind.File;
-        var displayName = Path.GetFileName(fullSourcePath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-        var sortOrder = await _repository.GetNextItemSortOrderAsync(boxId, cancellationToken);
         var now = DateTimeOffset.UtcNow;
-
-        DrawerItem item;
-        if (box.Type == BoxType.Mapping)
-        {
-            item = new DrawerItem(
-                Guid.NewGuid(),
-                box.Id,
-                displayName,
-                itemKind,
-                fullSourcePath,
-                null,
-                sortOrder,
-                now,
-                now,
-                gridColumn,
-                gridRow);
-        }
-        else
-        {
-            var storageRoot = box.StoragePath ?? Path.Combine(_paths.BoxesDirectory, box.Id.ToString("N"));
-            Directory.CreateDirectory(storageRoot);
-            var targetPath = Path.Combine(storageRoot, displayName);
-            PathSafety.EnsureChildPath(storageRoot, targetPath);
-
-            item = new DrawerItem(
-                Guid.NewGuid(),
-                box.Id,
-                Path.GetFileName(targetPath),
-                itemKind,
-                fullSourcePath,
-                targetPath,
-                sortOrder,
-                now,
-                now,
-                gridColumn,
-                gridRow);
-
-            var operation = new PendingFileOperation(
-                Guid.NewGuid(), PendingFileOperationKind.Import, item.Id,
-                fullSourcePath, targetPath, isDirectory, item);
-            var completed = await ExecuteJournaledOperationAsync(operation, cancellationToken, capacity: capacity);
-
-            Changes.Publish(boxId);
-            return completed.ResultItem!;
-        }
-
-        await _repository.AddItemAsync(item, cancellationToken);
-        Changes.Publish(boxId);
-        return item;
+        return new DrawerItem(Guid.NewGuid(), box.Id, name, kind, source, target, sortOrder, now, now,
+            request.GridColumn, request.GridRow);
     }
 
     public Task UpdateItemGridPositionAsync(
@@ -890,7 +917,8 @@ public sealed partial class DrawerService : ISettingsStore
         PendingFileOperation operation,
         CancellationToken cancellationToken,
         bool fileOperationGateHeld = false,
-        int capacity = int.MaxValue)
+        int capacity = int.MaxValue,
+        List<PendingFileOperation>? deferred = null)
     {
         // Hold the gate for the whole journal → move → commit sequence. A recovery pass
         // triggered by a concurrent read must never see this live operation's journal
@@ -938,7 +966,18 @@ public sealed partial class DrawerService : ISettingsStore
                     DisplayName = Path.GetFileName(target)
                 }
             };
-            await MoveWithJournalAsync(operation, cancellationToken, capacity);
+            if (!await TryMoveWithJournalAsync(operation, cancellationToken, capacity))
+            {
+                if (deferred is not null)
+                {
+                    deferred.Add(operation);
+                    return operation;
+                }
+                var failure = await CompleteAuthorizedMovesAsync([operation], null, cancellationToken);
+                if (failure is not null)
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
+                return operation;
+            }
             await CompleteJournaledOperationAsync(operation);
             return operation;
         }
@@ -951,7 +990,7 @@ public sealed partial class DrawerService : ISettingsStore
         }
     }
 
-    private async Task MoveWithJournalAsync(
+    private async Task<bool> TryMoveWithJournalAsync(
         PendingFileOperation operation,
         CancellationToken cancellationToken,
         int capacity)
@@ -971,6 +1010,14 @@ public sealed partial class DrawerService : ISettingsStore
                 // Only new imports need this check. Legacy trees can still be
                 // returned by a same-volume rename without following their links.
                 rejectNestedReparsePoints: operation.Kind == PendingFileOperationKind.Import);
+            return true;
+        }
+        catch (Exception exception) when (_authorizedMover is not null
+            && operation.Kind is PendingFileOperationKind.Import or PendingFileOperationKind.Remove
+            && (exception is UnauthorizedAccessException || exception.HResult == unchecked((int)0x80070005)))
+        {
+            // Retain the intent and its reserved target while waiting for Shell authorization.
+            return false;
         }
         catch
         {
