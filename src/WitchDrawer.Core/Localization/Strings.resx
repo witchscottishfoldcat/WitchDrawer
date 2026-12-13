@@ -1691,7 +1691,13 @@ Saved to: {1}</value>
   </data>
   <data name="Plugins" xml:space="preserve"><value>Plugins</value></data>
   <data name="PluginCenter" xml:space="preserve"><value>Plugin center</value></data>
-  <data name="PluginCenterDescription" xml:space="preserve"><value>Install desktop widgets when you need them. Only enabled plugins run in the background.</value></data>
+  <data name="PluginMarketplace" xml:space="preserve"><value>Plugin marketplace</value></data>
+  <data name="MyPlugins" xml:space="preserve"><value>My plugins</value></data>
+  <data name="PluginManage" xml:space="preserve"><value>Manage</value></data>
+  <data name="PluginInstalled" xml:space="preserve"><value>Installed</value></data>
+  <data name="PluginEmptyInstalled" xml:space="preserve"><value>No plugins installed yet</value></data>
+  <data name="PluginBrowse" xml:space="preserve"><value>Browse plugins</value></data>
+  <data name="PluginRefreshing" xml:space="preserve"><value>Refreshing plugin catalog…</value></data>
   <data name="PluginRefresh" xml:space="preserve"><value>Refresh catalog</value></data>
   <data name="PluginImport" xml:space="preserve"><value>Install local package</value></data>
   <data name="PluginSubmit" xml:space="preserve"><value>Submit a plugin</value></data>

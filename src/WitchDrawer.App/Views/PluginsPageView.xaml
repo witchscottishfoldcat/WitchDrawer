@@ -1,15 +1,13 @@
 <UserControl x:Class="WitchDrawer.App.Views.PluginsPageView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:loc="clr-namespace:WitchDrawer.App.Localization" IsVisibleChanged="OnVisibilityChanged">
+             xmlns:loc="clr-namespace:WitchDrawer.App.Localization"
+             IsVisibleChanged="OnVisibilityChanged">
     <UserControl.Resources>
         <Style x:Key="CompactPluginButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
             <Setter Property="MinHeight" Value="28" />
-            <Setter Property="Padding" Value="9,3" />
+            <Setter Property="Padding" Value="10,3" />
             <Setter Property="Margin" Value="0,4,6,0" />
-        </Style>
-        <Style x:Key="InstalledPluginButton" TargetType="Button" BasedOn="{StaticResource CompactPluginButton}">
-            <Setter Property="Visibility" Value="{Binding IsInstalled, Converter={StaticResource BooleanToVisibilityConverter}}" />
         </Style>
         <Style x:Key="PluginLinkButton" TargetType="Button" BasedOn="{StaticResource CompactPluginButton}">
             <Setter Property="Background" Value="Transparent" />
@@ -17,115 +15,302 @@
             <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
             <Setter Property="Padding" Value="6,3" />
         </Style>
+        <Style x:Key="PluginTab" TargetType="TabItem">
+            <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Margin" Value="0,0,20,0" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabItem">
+                        <Grid Background="Transparent">
+                            <Border x:Name="FocusRing" CornerRadius="7" BorderThickness="1" BorderBrush="Transparent"
+                                    Margin="0,2,0,5" Padding="5,5">
+                                <ContentPresenter ContentSource="Header" VerticalAlignment="Center" />
+                            </Border>
+                            <Border x:Name="Indicator" Height="3" VerticalAlignment="Bottom" CornerRadius="1.5"
+                                    Background="{DynamicResource AccentBrush}" Visibility="Collapsed" />
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                                <Setter TargetName="Indicator" Property="Visibility" Value="Visible" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="FocusRing" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="PluginTabLabel" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style x:Key="PluginList" TargetType="ListBox" BasedOn="{StaticResource SmoothListBoxStyle}">
+            <Setter Property="Margin" Value="0,0,-12,0" />
+            <Setter Property="IsSynchronizedWithCurrentItem" Value="False" />
+            <Setter Property="ItemContainerStyle">
+                <Setter.Value>
+                    <Style TargetType="ListBoxItem">
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        <Setter Property="Margin" Value="0,0,0,8" />
+                        <Setter Property="Padding" Value="13,10" />
+                        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="ListBoxItem">
+                                    <Border x:Name="Card"
+                                            Background="{DynamicResource PanelBrush}"
+                                            BorderBrush="{DynamicResource BorderBrushSoft}"
+                                            BorderThickness="1" CornerRadius="12"
+                                            Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+                                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" />
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="Card" Property="BorderBrush" Value="{DynamicResource AccentSoftBrush}" />
+                                        </Trigger>
+                                        <Trigger Property="IsSelected" Value="True">
+                                            <Setter TargetName="Card" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                                        </Trigger>
+                                        <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                                            <Setter TargetName="Card" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="PluginTitle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="16" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+            <Setter Property="Margin" Value="0,0,10,0" />
+        </Style>
+        <Style x:Key="PluginDetails" TargetType="TextBlock">
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+            <Setter Property="Margin" Value="0,2,0,0" />
+        </Style>
+        <Style x:Key="PluginDescription" TargetType="TextBlock">
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+            <Setter Property="Margin" Value="0,5,0,4" />
+        </Style>
+        <DataTemplate x:Key="PluginCapabilities">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Text="&#xEA18;" FontFamily="Segoe Fluent Icons" VerticalAlignment="Center"
+                           Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,5,0" />
+                <TextBlock Text="{Binding}" TextWrapping="Wrap" MaxWidth="230"
+                           Foreground="{DynamicResource TextMutedBrush}" />
+            </StackPanel>
+        </DataTemplate>
     </UserControl.Resources>
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
-        <WrapPanel>
-            <TextBlock Text="{loc:Text PluginCenter}" FontSize="24" FontWeight="SemiBold" Margin="0,0,14,0"
-                       Foreground="{DynamicResource TextPrimaryBrush}" />
-            <TextBlock Text="{loc:Text PluginCenterDescription}" TextWrapping="Wrap" VerticalAlignment="Center"
-                       Margin="0,4,0,0" Foreground="{DynamicResource TextMutedBrush}" />
-        </WrapPanel>
-        <WrapPanel Grid.Row="1" Margin="0,4,0,10">
-            <WrapPanel.Resources>
-                <Style TargetType="Button" BasedOn="{StaticResource CompactPluginButton}" />
-            </WrapPanel.Resources>
-            <Button Content="{loc:Text PluginRefresh}" Command="{Binding RefreshCommand}" />
-            <Button Content="{loc:Text PluginImport}" Command="{Binding ImportCommand}" />
-            <Button Content="{loc:Text PluginSubmit}" Command="{Binding SubmitCommand}" />
-            <Button Content="{loc:Text PluginGuide}" Command="{Binding GuideCommand}" />
-        </WrapPanel>
-        <ListBox Grid.Row="2" ItemsSource="{Binding Items}" Style="{StaticResource SmoothListBoxStyle}" Margin="0,0,-12,0"
-                 Background="Transparent" BorderThickness="0">
-            <ListBox.ItemContainerStyle>
-                <Style TargetType="ListBoxItem">
-                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                    <Setter Property="Margin" Value="0,0,0,8" />
-                    <Setter Property="Padding" Value="13,10" />
-                    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-                    <Setter Property="Template">
-                        <Setter.Value>
-                            <ControlTemplate TargetType="ListBoxItem">
-                                <Border x:Name="Card"
-                                        Background="{DynamicResource PanelBrush}"
-                                        BorderBrush="{DynamicResource BorderBrushSoft}"
-                                        BorderThickness="1" CornerRadius="12"
-                                        Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
-                                    <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" />
-                                </Border>
-                                <ControlTemplate.Triggers>
-                                    <Trigger Property="IsMouseOver" Value="True">
-                                        <Setter TargetName="Card" Property="BorderBrush" Value="{DynamicResource AccentSoftBrush}" />
-                                    </Trigger>
-                                    <Trigger Property="IsSelected" Value="True">
-                                        <Setter TargetName="Card" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
-                                    </Trigger>
-                                    <Trigger Property="IsKeyboardFocusWithin" Value="True">
-                                        <Setter TargetName="Card" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
-                                    </Trigger>
-                                </ControlTemplate.Triggers>
-                            </ControlTemplate>
-                        </Setter.Value>
-                    </Setter>
-                </Style>
-            </ListBox.ItemContainerStyle>
-            <ListBox.ItemTemplate>
-                <DataTemplate>
-                    <StackPanel>
-                        <DockPanel>
-                            <Border DockPanel.Dock="Right" VerticalAlignment="Center" MaxWidth="245" Margin="10,0,0,0"
-                                    CornerRadius="7" Padding="8,3" Background="{DynamicResource AccentSoftBrush}">
-                                <TextBlock Text="{Binding State}" TextWrapping="Wrap" Foreground="{DynamicResource AccentBrush}" />
-                            </Border>
-                            <WrapPanel VerticalAlignment="Center">
-                                <TextBlock Text="{Binding Name}" FontSize="16" FontWeight="SemiBold" Margin="0,0,10,0"
-                                           TextWrapping="Wrap" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                <TextBlock Text="{Binding Details}" VerticalAlignment="Center" Margin="0,2,0,0"
-                                           TextWrapping="Wrap" Foreground="{DynamicResource TextMutedBrush}" />
-                            </WrapPanel>
-                        </DockPanel>
-                        <TextBlock Text="{Binding Description}" TextWrapping="Wrap" Margin="0,4,0,0"
-                                   Foreground="{DynamicResource TextPrimaryBrush}" />
-                        <DockPanel Margin="0,4,0,0">
-                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,4,0,0">
-                                <TextBlock Text="&#xEA18;" FontFamily="Segoe Fluent Icons" VerticalAlignment="Center"
-                                           Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,5,0" />
-                                <TextBlock Text="{Binding Capabilities}" MaxWidth="154" TextWrapping="Wrap"
-                                           Foreground="{DynamicResource TextMutedBrush}" />
-                            </StackPanel>
-                            <WrapPanel>
-                                <WrapPanel.Resources>
-                                    <Style TargetType="Button" BasedOn="{StaticResource InstalledPluginButton}" />
-                                </WrapPanel.Resources>
-                                <Button Content="{Binding ToggleLabel}" Command="{Binding ToggleEnabledCommand}"
-                                        MinWidth="58" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"
-                                        Background="{DynamicResource AccentSoftBrush}" BorderBrush="Transparent" />
-                                <Button Content="{loc:Text PluginSettings}" Command="{Binding SettingsCommand}" />
-                                <Button Content="{loc:Text PluginResetSize}" Command="{Binding ResetSizeCommand}" />
-                                <Button Content="{loc:Text CheckForUpdates}" Command="{Binding CheckForUpdatesCommand}"
-                                        Visibility="{Binding ShowCheckForUpdates, Converter={StaticResource BooleanToVisibilityConverter}}" />
-                                <Button Content="{Binding InstallLabel}" Command="{Binding InstallCommand}"
-                                        Style="{StaticResource CompactPluginButton}" Foreground="{DynamicResource AccentBrush}"
-                                        Visibility="{Binding ShowInstallAction, Converter={StaticResource BooleanToVisibilityConverter}}" />
-                                <Button Content="{loc:Text PluginSource}" Command="{Binding SourceCommand}" Style="{StaticResource PluginLinkButton}" />
-                                <Button Content="{loc:Text PluginScreenshot}" Command="{Binding ScreenshotCommand}" Style="{StaticResource PluginLinkButton}"
-                                        Visibility="{Binding HasScreenshot, Converter={StaticResource BooleanToVisibilityConverter}}" />
-                                <Button Content="{loc:Text PluginUninstall}" Command="{Binding UninstallCommand}"
-                                        Style="{StaticResource PluginLinkButton}" Foreground="{DynamicResource DangerBrush}"
-                                        Visibility="{Binding IsInstalled, Converter={StaticResource BooleanToVisibilityConverter}}" />
-                            </WrapPanel>
-                        </DockPanel>
+        <DockPanel Margin="0,0,0,10">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Command="{Binding RefreshCommand}" Padding="12,4" Margin="0,0,8,0"
+                        AutomationProperties.Name="{loc:Text PluginRefresh}">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE72C;" FontFamily="Segoe Fluent Icons" VerticalAlignment="Center" Margin="0,0,7,0" />
+                        <TextBlock Text="{loc:Text PluginRefresh}" />
                     </StackPanel>
-                </DataTemplate>
-            </ListBox.ItemTemplate>
-        </ListBox>
-        <TextBlock Grid.Row="2" Text="{loc:Text PluginEmptyCatalog}" TextWrapping="Wrap" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="400"
-                   Foreground="{DynamicResource TextMutedBrush}" Visibility="{Binding IsEmpty, Converter={StaticResource BooleanToVisibilityConverter}}"/>
-        <TextBlock Grid.Row="3" Text="{Binding Status}" TextWrapping="Wrap" Margin="0,6,0,0" Foreground="{DynamicResource TextMutedBrush}"/>
+                </Button>
+                <Button Command="{Binding ImportCommand}" Padding="12,4" AutomationProperties.Name="{loc:Text PluginImport}">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE710;" FontFamily="Segoe Fluent Icons" VerticalAlignment="Center" Margin="0,0,7,0" />
+                        <TextBlock Text="{loc:Text PluginImport}" />
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+            <TextBlock Text="{loc:Text PluginCenter}" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center"
+                       Foreground="{DynamicResource TextPrimaryBrush}" />
+        </DockPanel>
+        <TabControl Grid.Row="1" ItemContainerStyle="{StaticResource PluginTab}">
+            <TabControl.Template>
+                <ControlTemplate TargetType="TabControl">
+                    <DockPanel>
+                        <Grid DockPanel.Dock="Top" Margin="0,0,0,12">
+                            <Border Height="1" VerticalAlignment="Bottom" Background="{DynamicResource BorderBrushSoft}" />
+                            <StackPanel IsItemsHost="True" Orientation="Horizontal" HorizontalAlignment="Left"
+                                        KeyboardNavigation.TabNavigation="Once" KeyboardNavigation.DirectionalNavigation="Cycle" />
+                            <StackPanel x:Name="AuthorLinks" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,6">
+                                <Button Style="{StaticResource PluginLinkButton}" Content="{loc:Text PluginSubmit}" Command="{Binding SubmitCommand}" />
+                                <Button Style="{StaticResource PluginLinkButton}" Content="{loc:Text PluginGuide}" Command="{Binding GuideCommand}" Margin="0,4,0,0" />
+                            </StackPanel>
+                        </Grid>
+                        <ContentPresenter x:Name="PART_SelectedContentHost" ContentSource="SelectedContent" />
+                    </DockPanel>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="SelectedIndex" Value="1">
+                            <Setter TargetName="AuthorLinks" Property="Visibility" Value="Collapsed" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </TabControl.Template>
+            <TabItem x:Name="CatalogTab" AutomationProperties.Name="{loc:Text PluginMarketplace}">
+                <TabItem.Header>
+                    <TextBlock Text="{loc:Text PluginMarketplace}" Style="{StaticResource PluginTabLabel}" />
+                </TabItem.Header>
+                <Grid>
+                    <ListBox x:Name="CatalogList" ItemsSource="{Binding CatalogItems}" Style="{StaticResource PluginList}"
+                             AutomationProperties.Name="{loc:Text PluginMarketplace}">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <DockPanel>
+                                    <StackPanel DockPanel.Dock="Right" VerticalAlignment="Center" Margin="16,0,0,0">
+                                        <Button Style="{StaticResource PrimaryButtonStyle}" Content="{loc:Text PluginInstall}"
+                                                Command="{Binding InstallCommand}" MinWidth="84" Padding="14,5"
+                                                Visibility="{Binding IsInstalled, Converter={StaticResource InverseBooleanToVisibilityConverter}}" />
+                                        <Button Content="{loc:Text PluginManage}" Command="{Binding ManageCommand}"
+                                                MinWidth="84" Padding="14,5" FontWeight="SemiBold" BorderBrush="Transparent"
+                                                Foreground="{DynamicResource AccentBrush}" Background="{DynamicResource AccentSoftBrush}"
+                                                Visibility="{Binding IsInstalled, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                                        <TextBlock Text="{Binding CatalogState}" TextAlignment="Center" MaxWidth="140"
+                                                   TextWrapping="Wrap" Foreground="{DynamicResource TextMutedBrush}" Margin="0,5,0,0">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding CatalogState}" Value="{x:Null}">
+                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </StackPanel>
+                                    <StackPanel>
+                                        <WrapPanel>
+                                            <TextBlock Text="{Binding CatalogEntry.Plugin.Name}" Style="{StaticResource PluginTitle}" />
+                                            <TextBlock Text="{Binding CatalogDetails}" Style="{StaticResource PluginDetails}" />
+                                        </WrapPanel>
+                                        <TextBlock Text="{Binding CatalogEntry.Plugin.Description}" Style="{StaticResource PluginDescription}" />
+                                        <WrapPanel>
+                                            <ContentPresenter Content="{Binding CatalogCapabilities}" ContentTemplate="{StaticResource PluginCapabilities}"
+                                                              VerticalAlignment="Center" Margin="0,4,12,0" />
+                                            <Button Content="{loc:Text PluginSource}" Command="{Binding CatalogSourceCommand}" Style="{StaticResource PluginLinkButton}" />
+                                            <Button Content="{loc:Text PluginScreenshot}" Command="{Binding ScreenshotCommand}" Style="{StaticResource PluginLinkButton}"
+                                                    Visibility="{Binding HasScreenshot, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </DockPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                    <TextBlock Text="{loc:Text PluginEmptyCatalog}" TextWrapping="Wrap" TextAlignment="Center"
+                               VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="380"
+                               Foreground="{DynamicResource TextMutedBrush}">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <MultiDataTrigger>
+                                        <MultiDataTrigger.Conditions>
+                                            <Condition Binding="{Binding CatalogItems.IsEmpty}" Value="True" />
+                                            <Condition Binding="{Binding IsBusy}" Value="False" />
+                                            <Condition Binding="{Binding IsRefreshing}" Value="False" />
+                                        </MultiDataTrigger.Conditions>
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </MultiDataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                </Grid>
+            </TabItem>
+            <TabItem x:Name="InstalledTab" IsSelected="{Binding ShowingInstalled, Mode=TwoWay}"
+                     AutomationProperties.Name="{loc:Text MyPlugins}">
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="{loc:Text MyPlugins}" Style="{StaticResource PluginTabLabel}" />
+                        <Border Background="{DynamicResource PanelAltBrush}" Margin="7,0,0,0" CornerRadius="8" MinWidth="19" Padding="5,1">
+                            <TextBlock Text="{Binding InstalledItems.Count}" TextAlignment="Center" FontSize="11"
+                                       Foreground="{DynamicResource TextMutedBrush}" />
+                        </Border>
+                    </StackPanel>
+                </TabItem.Header>
+                <Grid>
+                    <ListBox x:Name="InstalledList" ItemsSource="{Binding InstalledItems}" Style="{StaticResource PluginList}"
+                             SelectedItem="{Binding SelectedInstalled, Mode=TwoWay}" SelectionChanged="ShowInstalledSelection"
+                             Loaded="ShowInstalledSelection"
+                             AutomationProperties.Name="{loc:Text MyPlugins}">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel>
+                                    <DockPanel>
+                                        <Border DockPanel.Dock="Right" VerticalAlignment="Center" MaxWidth="245" Margin="10,0,0,0"
+                                                CornerRadius="7" Padding="8,3" Background="{DynamicResource AccentSoftBrush}">
+                                            <TextBlock Text="{Binding State}" TextWrapping="Wrap" Foreground="{DynamicResource AccentBrush}" />
+                                        </Border>
+                                        <WrapPanel VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Name}" Style="{StaticResource PluginTitle}" />
+                                            <TextBlock Text="{Binding Details}" Style="{StaticResource PluginDetails}" />
+                                        </WrapPanel>
+                                    </DockPanel>
+                                    <TextBlock Text="{Binding Description}" Style="{StaticResource PluginDescription}" />
+                                    <WrapPanel>
+                                        <WrapPanel.Resources>
+                                            <Style TargetType="Button" BasedOn="{StaticResource CompactPluginButton}" />
+                                        </WrapPanel.Resources>
+                                        <Button Content="{Binding ToggleLabel}" Command="{Binding ToggleEnabledCommand}"
+                                                MinWidth="58" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"
+                                                Background="{DynamicResource AccentSoftBrush}" BorderBrush="Transparent" />
+                                        <Button Content="{loc:Text PluginSettings}" Command="{Binding SettingsCommand}" />
+                                        <Button Content="{loc:Text PluginResetSize}" Command="{Binding ResetSizeCommand}" />
+                                        <Button Content="{loc:Text CheckForUpdates}" Command="{Binding CheckForUpdatesCommand}"
+                                                Visibility="{Binding ShowCheckForUpdates, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                                        <Button Content="{Binding InstallLabel}" Command="{Binding InstallCommand}" Foreground="{DynamicResource AccentBrush}"
+                                                Visibility="{Binding ShowInstallAction, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                                        <Button Content="{loc:Text PluginSource}" Command="{Binding SourceCommand}" Style="{StaticResource PluginLinkButton}" />
+                                        <Button Content="{loc:Text PluginScreenshot}" Command="{Binding ScreenshotCommand}" Style="{StaticResource PluginLinkButton}"
+                                                Visibility="{Binding HasScreenshot, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                                        <Button Content="{loc:Text PluginUninstall}" Command="{Binding UninstallCommand}"
+                                                Style="{StaticResource PluginLinkButton}" Foreground="{DynamicResource DangerBrush}" />
+                                    </WrapPanel>
+                                    <ContentPresenter Content="{Binding Capabilities}" ContentTemplate="{StaticResource PluginCapabilities}" Margin="0,8,0,0" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                        <StackPanel.Style>
+                            <Style TargetType="StackPanel">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <MultiDataTrigger>
+                                        <MultiDataTrigger.Conditions>
+                                            <Condition Binding="{Binding InstalledItems.IsEmpty}" Value="True" />
+                                            <Condition Binding="{Binding IsBusy}" Value="False" />
+                                        </MultiDataTrigger.Conditions>
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </MultiDataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </StackPanel.Style>
+                        <TextBlock Text="{loc:Text PluginEmptyInstalled}" Foreground="{DynamicResource TextMutedBrush}"
+                                   FontSize="14" TextAlignment="Center" Margin="0,0,0,12" />
+                        <Button Content="{loc:Text PluginBrowse}" Click="OnBrowsePlugins" Style="{StaticResource PrimaryButtonStyle}"
+                                Padding="16,5" HorizontalAlignment="Center" />
+                    </StackPanel>
+                </Grid>
+            </TabItem>
+        </TabControl>
+        <TextBlock Grid.Row="2" Text="{Binding Status}" TextWrapping="Wrap" Margin="0,8,0,0" Foreground="{DynamicResource TextMutedBrush}" />
     </Grid>
 </UserControl>

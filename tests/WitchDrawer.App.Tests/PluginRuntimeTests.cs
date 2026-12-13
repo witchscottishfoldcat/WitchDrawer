@@ -35,6 +35,12 @@ public sealed class PluginRuntimeTests : IDisposable
 
     private async Task<InstalledPlugin> InstallAsync(PluginService service, string output, string assembly, bool invalid = false)
     {
+        var path = CreatePackage(output, assembly, invalid);
+        return await service.InstallLocalAsync(path, Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))));
+    }
+
+    private string CreatePackage(string output, string assembly, bool invalid = false)
+    {
         Directory.CreateDirectory(_root);
         var path = Path.Combine(_root, Guid.NewGuid().ToString("N") + ".zip");
         using (var zip = ZipFile.Open(path, ZipArchiveMode.Create))
@@ -47,7 +53,7 @@ public sealed class PluginRuntimeTests : IDisposable
                 zip.CreateEntryFromFile(Path.Combine(output, assembly + ".deps.json"), assembly + ".deps.json");
             }
         }
-        return await service.InstallLocalAsync(path, Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))));
+        return path;
     }
 
     [Fact]
@@ -231,6 +237,8 @@ public sealed class PluginRuntimeTests : IDisposable
             var row = Assert.Single(page.Items);
             Assert.False(row.ShowCheckForUpdates);
             Assert.Contains(installed.Manifest.Version, row.Details);
+            Assert.Contains(next.Version, row.CatalogDetails);
+            Assert.Equal(Strings.Format("PluginUpdateAvailable", next.Version), row.CatalogState);
             Assert.Equal(Strings.Format("PluginRunningUpdateAvailable", next.Version), row.State);
             Assert.Equal(Strings.Get("PluginDisableAndUpdate"), row.InstallLabel);
             Assert.True(row.ShowInstallAction);
@@ -281,10 +289,101 @@ public sealed class PluginRuntimeTests : IDisposable
     private sealed class PluginDialogs : IDialogService
     {
         public bool Accept { get; set; }
+        public string? Package { get; init; }
         public string Message { get; private set; } = "";
         public bool Confirm(string message, string title) { Message = message; return Accept; }
-        public string? SelectPluginPackage() => throw new NotSupportedException();
+        public string? SelectPluginPackage() => Package;
     }
+
+    [Fact]
+    public Task MarketplaceInstallSelectsMyPluginAndUninstallKeepsListing() => OnStaAsync(async () =>
+    {
+        var package = CreatePackage(ClockOutput, "WitchDrawer.Clock");
+        var server = new CatalogHandler { Package = await File.ReadAllBytesAsync(package) };
+        using var client = new HttpClient(server);
+        using var service = new PluginService(new AppPaths(_root), new Version(1, 4, 4), "", http: client);
+        var preview = await service.PreviewPackageAsync(package);
+        server.Entry = new PluginCatalogEntry
+        {
+            Plugin = preview.Manifest, Sha256 = preview.Sha256,
+            PackageUrl = preview.Manifest.RepositoryUrl + "/releases/download/v1.2.0/clock.zip"
+        };
+        var runtime = new PluginRuntime(service, NullAppLogger.Instance, Dispatcher.CurrentDispatcher);
+        var dialogs = new PluginDialogs();
+        using var page = new PluginsViewModel(service, runtime, NullAppLogger.Instance, dialogs, _ => Task.CompletedTask);
+        try
+        {
+            await page.LoadAsync();
+            var listing = Assert.Single(page.CatalogItems.Cast<PluginRowViewModel>());
+            Assert.True(page.InstalledItems.IsEmpty);
+            Assert.False(listing.ManageCommand.CanExecute(null));
+            await listing.InstallCommand.ExecuteAsync(null);
+            Assert.False(page.ShowingInstalled);
+            Assert.Equal(0, server.Downloads);
+
+            dialogs.Accept = true;
+            await listing.InstallCommand.ExecuteAsync(null);
+            var installed = Assert.Single(page.InstalledItems.Cast<PluginRowViewModel>());
+            Assert.True(page.ShowingInstalled);
+            Assert.Same(installed, page.SelectedInstalled);
+            Assert.Same(installed, Assert.Single(page.CatalogItems.Cast<PluginRowViewModel>()));
+            Assert.False(installed.Installed!.Enabled);
+            Assert.Equal(Strings.Get("PluginInstalled"), installed.CatalogState);
+
+            page.ShowingInstalled = false;
+            page.SelectedInstalled = null;
+            Assert.True(installed.ManageCommand.CanExecute(null));
+            installed.ManageCommand.Execute(null);
+            Assert.True(page.ShowingInstalled);
+            Assert.Same(installed, page.SelectedInstalled);
+            await installed.UninstallCommand.ExecuteAsync(null);
+            Assert.True(page.InstalledItems.IsEmpty);
+            Assert.Null(page.SelectedInstalled);
+            Assert.True(Assert.Single(page.CatalogItems.Cast<PluginRowViewModel>()).InstallCommand.CanExecute(null));
+            Assert.Equal(1, server.Refreshes);
+            Assert.Equal(1, server.Downloads);
+        }
+        finally { await runtime.ShutdownAsync(); }
+    });
+
+    [Fact]
+    public Task LocalImportWorksDuringCatalogRefreshAndStaysInMyPluginsOnly() => OnStaAsync(async () =>
+    {
+        var releaseCatalog = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var server = new CatalogHandler { CatalogDelay = releaseCatalog.Task };
+        using var client = new HttpClient(server);
+        using var service = new PluginService(new AppPaths(_root), new Version(1, 4, 4), "", http: client);
+        var runtime = new PluginRuntime(service, NullAppLogger.Instance, Dispatcher.CurrentDispatcher);
+        var dialogs = new PluginDialogs { Accept = true, Package = CreatePackage(ClockOutput, "WitchDrawer.Clock") };
+        using var page = new PluginsViewModel(service, runtime, NullAppLogger.Instance, dialogs, _ => Task.CompletedTask);
+        var loading = page.LoadAsync();
+        try
+        {
+            await server.CatalogRequested.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.False(page.RefreshCommand.CanExecute(null));
+            Assert.True(page.ImportCommand.CanExecute(null));
+            await page.ImportCommand.ExecuteAsync(null);
+            var installed = Assert.Single(page.InstalledItems.Cast<PluginRowViewModel>());
+            Assert.True(page.ShowingInstalled);
+            Assert.Same(installed, page.SelectedInstalled);
+            Assert.True(installed.ToggleEnabledCommand.CanExecute(null));
+            Assert.False(installed.CheckForUpdatesCommand.CanExecute(null));
+
+            releaseCatalog.SetResult();
+            await loading;
+            Assert.True(page.CatalogItems.IsEmpty);
+            Assert.Same(installed, Assert.Single(page.InstalledItems.Cast<PluginRowViewModel>()));
+            Assert.True(installed.CheckForUpdatesCommand.CanExecute(null));
+            Assert.Equal(Strings.Get("PluginInstalledDisabled"), page.Status);
+            Assert.Equal(1, server.Refreshes);
+        }
+        finally
+        {
+            releaseCatalog.TrySetResult();
+            await loading;
+            await runtime.ShutdownAsync();
+        }
+    });
 
     [Fact]
     public Task PluginActionRowSwitchesBetweenInstallEnableAndDisable() => OnStaAsync(async () =>
@@ -357,11 +456,14 @@ public sealed class PluginRuntimeTests : IDisposable
             server.Offline = true;
             await Assert.Single(page.Items).CheckForUpdatesCommand.ExecuteAsync(null);
             Assert.Equal(Strings.Get("PluginOfflineCatalog"), page.Status);
+            Assert.Same(Assert.Single(page.InstalledItems.Cast<PluginRowViewModel>()),
+                Assert.Single(page.CatalogItems.Cast<PluginRowViewModel>()));
             server.Offline = false;
             server.Entry = null;
             await Assert.Single(page.Items).CheckForUpdatesCommand.ExecuteAsync(null);
             Assert.Equal(Strings.Format("PluginMissingFromCatalog", manifest.Name), page.Status);
-            Assert.True(Assert.Single(page.Items).ShowCheckForUpdates);
+            Assert.True(page.CatalogItems.IsEmpty);
+            Assert.True(Assert.Single(page.InstalledItems.Cast<PluginRowViewModel>()).ShowCheckForUpdates);
             Assert.Equal(0, server.Downloads);
         }
         finally { await runtime.ShutdownAsync(); }
@@ -374,14 +476,22 @@ public sealed class PluginRuntimeTests : IDisposable
         public byte[] Package { get; set; } = [];
         public int Refreshes { get; private set; }
         public int Downloads { get; private set; }
+        public TaskCompletionSource CatalogRequested { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task CatalogDelay { get; init; } = Task.CompletedTask;
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var catalog = request.RequestUri!.AbsoluteUri == PluginService.CatalogUrl;
-            if (catalog) Refreshes++; else Downloads++;
+            if (catalog)
+            {
+                Refreshes++;
+                CatalogRequested.TrySetResult();
+                await CatalogDelay.WaitAsync(cancellationToken);
+            }
+            else Downloads++;
             if (Offline) throw new HttpRequestException("Offline");
             var bytes = catalog ? JsonSerializer.SerializeToUtf8Bytes(new PluginCatalog { Plugins = Entry is null ? [] : [Entry] }, PluginJson.Options) : Package;
-            return Task.FromResult(new HttpResponseMessage { Content = new ByteArrayContent(bytes) });
+            return new HttpResponseMessage { Content = new ByteArrayContent(bytes) };
         }
     }
 

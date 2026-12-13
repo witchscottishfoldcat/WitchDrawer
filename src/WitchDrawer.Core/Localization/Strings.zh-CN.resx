@@ -1691,7 +1691,13 @@
   </data>
   <data name="Plugins" xml:space="preserve"><value>插件</value></data>
   <data name="PluginCenter" xml:space="preserve"><value>插件中心</value></data>
-  <data name="PluginCenterDescription" xml:space="preserve"><value>按需安装桌面组件，只有启用的插件才会运行。</value></data>
+  <data name="PluginMarketplace" xml:space="preserve"><value>插件大厅</value></data>
+  <data name="MyPlugins" xml:space="preserve"><value>我的插件</value></data>
+  <data name="PluginManage" xml:space="preserve"><value>管理</value></data>
+  <data name="PluginInstalled" xml:space="preserve"><value>已安装</value></data>
+  <data name="PluginEmptyInstalled" xml:space="preserve"><value>还没有安装插件</value></data>
+  <data name="PluginBrowse" xml:space="preserve"><value>去插件大厅看看</value></data>
+  <data name="PluginRefreshing" xml:space="preserve"><value>正在刷新插件目录…</value></data>
   <data name="PluginRefresh" xml:space="preserve"><value>刷新目录</value></data>
   <data name="PluginImport" xml:space="preserve"><value>安装本地插件</value></data>
   <data name="PluginSubmit" xml:space="preserve"><value>提交插件</value></data>

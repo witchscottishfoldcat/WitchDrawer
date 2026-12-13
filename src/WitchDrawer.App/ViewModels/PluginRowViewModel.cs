@@ -17,6 +17,9 @@ public sealed class PluginRowViewModel
     public string Description => Manifest.Description;
     public string Details => $"{Manifest.Author} · {Manifest.Version}";
     public string Capabilities => FormatCapabilities(Manifest);
+    public string? CatalogDetails => CatalogEntry is { Plugin: var plugin } ? $"{plugin.Author} · {plugin.Version}" : null;
+    public string? CatalogCapabilities => CatalogEntry is null ? null : FormatCapabilities(CatalogEntry.Plugin);
+    public string? CatalogState { get; }
     internal static string FormatCapabilities(PluginManifest manifest) => manifest.Permissions.Length == 0 ? Strings.Get("PluginNoCapabilities")
         : string.Join(" · ", manifest.Permissions.Select(p => Strings.Get(p switch
         {
@@ -36,6 +39,8 @@ public sealed class PluginRowViewModel
     public IAsyncRelayCommand UninstallCommand { get; }
     public IRelayCommand SettingsCommand { get; }
     public IRelayCommand SourceCommand { get; }
+    public IRelayCommand CatalogSourceCommand { get; }
+    public IRelayCommand ManageCommand { get; }
     public IRelayCommand ScreenshotCommand { get; }
 
     internal PluginRowViewModel(PluginCatalogEntry? catalog, InstalledPlugin? installed, PluginsViewModel owner,
@@ -49,6 +54,9 @@ public sealed class PluginRowViewModel
         var running = _running = runtime.IsRunning(Manifest.Id);
         var enabled = running || installed?.Enabled == true;
         var disableFirst = update && enabled;
+        CatalogState = catalog is null ? null : !compatible ? Strings.Get("PluginIncompatible")
+            : update ? Strings.Format("PluginUpdateAvailable", catalog.Plugin.Version)
+            : installed is not null ? Strings.Get("PluginInstalled") : null;
         ShowInstallAction = catalog is not null && (installed is null || update);
         ToggleLabel = Strings.Get(enabled ? "PluginDisable" : "PluginEnable");
         InstallLabel = Strings.Get(installed is null ? "PluginInstall" : disableFirst ? "PluginDisableAndUpdate" : "PluginUpdate");
@@ -60,7 +68,7 @@ public sealed class PluginRowViewModel
         InstallCommand = new AsyncRelayCommand(() => owner.InstallAsync(catalog!, installed, disableFirst),
             () => !owner.IsBusy && compatible && ShowInstallAction);
         CheckForUpdatesCommand = new AsyncRelayCommand(() => owner.RefreshAsync(Manifest),
-            () => !owner.IsBusy && ShowCheckForUpdates);
+            () => !owner.IsBusy && !owner.IsRefreshing && ShowCheckForUpdates);
         ToggleEnabledCommand = new AsyncRelayCommand(
             () => owner.RunAsync(() => enabled ? runtime.DisableAsync(Manifest.Id) : runtime.EnableAsync(Manifest.Id)),
             () => !owner.IsBusy && IsInstalled && (enabled || service.IsCompatible(Manifest)));
@@ -69,6 +77,8 @@ public sealed class PluginRowViewModel
         UninstallCommand = new AsyncRelayCommand(() => owner.UninstallAsync(Manifest.Id), () => !owner.IsBusy && installed is not null);
         SettingsCommand = new RelayCommand(() => runtime.ShowSettings(Manifest.Id), () => !owner.IsBusy && running);
         SourceCommand = new RelayCommand(() => owner.OpenUrl(Manifest.RepositoryUrl));
+        CatalogSourceCommand = new RelayCommand(() => owner.OpenUrl(catalog!.Plugin.RepositoryUrl), () => catalog is not null);
+        ManageCommand = new RelayCommand(() => owner.Manage(this), () => IsInstalled);
         ScreenshotCommand = new RelayCommand(() => owner.OpenUrl(catalog!.ScreenshotUrl!), () => HasScreenshot);
     }
 
