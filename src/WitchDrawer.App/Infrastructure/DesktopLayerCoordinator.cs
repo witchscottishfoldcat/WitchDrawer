@@ -17,16 +17,20 @@ internal sealed class DesktopLayerCoordinator(Dispatcher dispatcher, IAppLogger 
 
     internal void Register(Window window, Action? repairOwner = null)
     {
-        if (!DesktopWindowLayer.IsEnabled && repairOwner is null) return;
         _windows.Add(window, repairOwner);
         window.Closed += OnClosed;
         if (_queue is null)
         {
+            // The owned path verifies adjacency and usually does no writes. Give
+            // late raises a short repair window without shortening Win+D settling.
             _queue = new DesktopLayerUpdateQueue(dispatcher, Maintain,
-                error => logger.Error(error, "Desktop layer maintenance failed."), minimumIntervalMs: 80);
+                error => logger.Error(error, "Desktop layer maintenance failed."),
+                minimumIntervalMs: DesktopWindowLayer.IsEnabled ? 80 : 16);
             try
             {
-                _monitor = new DesktopLayerMonitor();
+                // Shell-owned windows already receive settled foreground changes
+                // from DesktopBoxManager. Only observe late external reorders here.
+                _monitor = new DesktopLayerMonitor(reorderOnly: !DesktopWindowLayer.IsEnabled);
                 _monitor.LayerChanged += Request;
             }
             catch (Exception error) { logger.Error(error, "Desktop layer monitoring unavailable."); }
@@ -44,15 +48,17 @@ internal sealed class DesktopLayerCoordinator(Dispatcher dispatcher, IAppLogger 
 
     private void Maintain()
     {
-        if (DesktopWindowLayer.IsEnabled)
+        if (!DesktopWindowLayer.IsEnabled)
         {
-            var handles = SnapshotDesktopLayerWindows(_windows.Keys, window => window.Visibility,
-                window => new WindowInteropHelper(window).Handle);
-            if (handles.Length > 0) _host = DesktopWindowLayer.Maintain(_host, handles);
-            return;
+            foreach (var (window, repair) in _windows.ToArray())
+                if (window.IsVisible) repair?.Invoke();
         }
-        foreach (var (window, repair) in _windows.ToArray())
-            if (window.IsVisible) repair?.Invoke();
+
+        var handles = SnapshotDesktopLayerWindows(_windows.Keys, window => window.Visibility,
+            window => new WindowInteropHelper(window).Handle);
+        if (handles.Length == 0) return;
+        if (DesktopWindowLayer.IsEnabled) _host = DesktopWindowLayer.Maintain(_host, handles);
+        else DesktopWindowLayer.RepairOwnedOrder(handles);
     }
 
     private void OnClosed(object? sender, EventArgs e)

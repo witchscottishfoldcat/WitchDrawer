@@ -311,7 +311,8 @@ internal sealed partial class WidgetWindow : Window
 
     private nint Hook(nint window, int message, nint wParam, nint lParam, ref bool handled)
     {
-        if (message == DesktopToolWindow.TaskbarCreatedMessage) DesktopChanged?.Invoke();
+        if (message == DesktopToolWindow.TaskbarCreatedMessage
+            || DesktopWindowLayer.IsLayerChangeMessage(message, wParam, lParam)) DesktopChanged?.Invoke();
         if (DesktopDisplayMessages.ChangesLayout(message, wParam)) RequestDisplayLayoutUpdate();
         if (message == 0x0021) { handled = true; return 3; } // WM_MOUSEACTIVATE: input without foreground activation.
         return 0;

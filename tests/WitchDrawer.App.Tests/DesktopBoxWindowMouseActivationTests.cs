@@ -11,9 +11,14 @@ namespace WitchDrawer.App.Tests;
 public sealed class DesktopBoxWindowMouseActivationTests
 {
     [Theory]
-    [InlineData(0x0200)] // WM_MOUSEMOVE: active window tracking / hover
-    [InlineData(0x0201)] // WM_LBUTTONDOWN: ordinary mouse input
-    public void MouseActivationHook_DeliversInputWithoutActivatingBox(int mouseMessage) =>
+    [InlineData(0x0200, false)] // WM_MOUSEMOVE: active window tracking / hover
+    [InlineData(0x00A0, false)] // WM_NCMOUSEMOVE
+    [InlineData(0x0201, true)]  // WM_LBUTTONDOWN
+    [InlineData(0x0203, true)]  // WM_LBUTTONDBLCLK
+    [InlineData(0x0204, true)]  // WM_RBUTTONDOWN
+    [InlineData(0x00A7, true)]  // WM_NCMBUTTONDOWN
+    [InlineData(0x020B, true)]  // WM_XBUTTONDOWN
+    public void MouseActivationHook_DeliversInputWithoutActivatingBox(int mouseMessage, bool suspendsOwner) =>
         DesktopLayerUpdateQueueTests.RunSta(() =>
         {
             var window = new Window
@@ -29,13 +34,15 @@ public sealed class DesktopBoxWindowMouseActivationTests
             // to an isolated HWND without constructing the full box UI, an Application
             // singleton, or services that could open user data.
             var receiver = (DesktopBoxWindow)RuntimeHelpers.GetUninitializedObject(typeof(DesktopBoxWindow));
+            var native = new DesktopToolWindow(handle);
             typeof(DesktopBoxWindow).GetField("_nativeWindow", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .SetValue(receiver, new DesktopToolWindow(handle));
+                .SetValue(receiver, native);
             var method = typeof(DesktopBoxWindow).GetMethod("WindowMessageHook", BindingFlags.Instance | BindingFlags.NonPublic)!;
             var hook = (HwndSourceHook)method.CreateDelegate(typeof(HwndSourceHook), receiver);
             try
             {
-                DesktopWindowLayer.Configure(handle);
+                if (DesktopWindowLayer.IsEnabled) DesktopWindowLayer.Configure(handle);
+                else native.Configure();
                 source.AddHook(hook);
                 // Windows sends this even with WS_EX_NOACTIVATE when hover activation is enabled.
                 var response = SendMessageW(handle, 0x0021, handle, (nint)((mouseMessage << 16) | 1));
@@ -44,6 +51,11 @@ public sealed class DesktopBoxWindowMouseActivationTests
                 if (DesktopWindowLayer.IsEnabled)
                 {
                     Assert.Equal(nint.Zero, GetWindow(handle, 4)); // GW_OWNER: no Windows 11 ownership repair.
+                }
+                else
+                {
+                    // Hover activation has no matching button-up to reattach the owner.
+                    Assert.Equal(!suspendsOwner, native.IsDesktopHosted);
                 }
             }
             finally

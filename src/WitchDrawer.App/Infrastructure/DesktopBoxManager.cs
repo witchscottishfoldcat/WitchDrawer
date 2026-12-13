@@ -280,7 +280,7 @@ public sealed partial class DesktopBoxManager : IBoxContentRefreshTarget
                     _windows.Add(box.Id, window);
 
                     window.AttachAlignment(Alignment);
-                    if (DesktopWindowLayer.IsEnabled) Layer.Register(window);
+                    Layer.Register(window);
                     window.DesktopLayerChanged += QueueDesktopLayerUpdate;
                     window.AutoHideHoverEntered += OnWindowAutoHideHoverEntered;
                     window.AutoHideHoverLeft += OnWindowAutoHideHoverLeft;

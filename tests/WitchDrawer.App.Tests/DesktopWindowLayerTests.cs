@@ -119,6 +119,115 @@ public sealed class DesktopWindowLayerTests
             }
         });
 
+    [Fact]
+    public void OwnedWindow_RaisedWithoutActivation_ReturnsBelowApplication() =>
+        DesktopLayerUpdateQueueTests.RunSta(() =>
+        {
+            var box = CreateWindow();
+            var app = CreateWindow();
+            try
+            {
+                var handle = new WindowInteropHelper(box).EnsureHandle();
+                var native = new DesktopToolWindow(handle);
+                native.Configure();
+                box.Show();
+                app.Show();
+                var application = new WindowInteropHelper(app).Handle;
+                var owner = GetWindow(handle, 4);
+                Position(application, 0);
+                Assert.True(IsAbove(application, handle));
+
+                // A late HWND reorder can occur without activation or an owner change.
+                User32Interop.SetWindowPos(handle, 0, 0, 0, 0, 0, 0x0213);
+                Assert.True(IsAbove(handle, application));
+                Assert.True(native.IsDesktopHosted);
+                Assert.False(box.IsActive);
+                Assert.True(User32Interop.GetWindowRect(handle, out var before));
+                DesktopWindowLayer.RepairOwnedOrder(owner, [handle]);
+                Assert.True(IsAbove(application, handle), "Desktop window still covers the application.");
+                Assert.True(IsAbove(handle, owner));
+                Assert.Equal(owner, GetWindow(handle, 4));
+                Assert.Equal(0L, GetWindowLongPtrW(handle, -20).ToInt64() & 8);
+                Assert.True(User32Interop.GetWindowRect(handle, out var after));
+                Assert.Equal(before, after);
+                Assert.False(box.IsActive);
+            }
+            finally
+            {
+                box.Close();
+                app.Close();
+            }
+        });
+
+    [Fact]
+    public void OwnedGroup_RepairsOnlyRaisedWindowsAndLeavesDetachedOrHiddenBoxesAlone() =>
+        DesktopLayerUpdateQueueTests.RunSta(() =>
+        {
+            var host = CreateWindow();
+            var app = CreateWindow();
+            var first = CreateWindow();
+            var second = CreateWindow();
+            var detached = CreateWindow();
+            var hidden = CreateWindow();
+            try
+            {
+                host.Show();
+                var owner = new WindowInteropHelper(host).Handle;
+                DesktopToolWindow Attach(Window window)
+                {
+                    var native = new DesktopToolWindow(new WindowInteropHelper(window).EnsureHandle());
+                    Assert.True(native.TryAttachToDesktop(owner));
+                    window.Show();
+                    return native;
+                }
+                var a = Attach(first).Handle;
+                var b = Attach(second).Handle;
+                var input = Attach(detached);
+                var invisible = Attach(hidden).Handle;
+                hidden.Hide();
+                Assert.True(input.SuspendDesktopOwnershipForMouseInput());
+                app.Show();
+                var application = new WindowInteropHelper(app).Handle;
+                Position(application, 0);
+                foreach (var handle in new[] { a, b, input.Handle })
+                    User32Interop.SetWindowPos(handle, 0, 0, 0, 0, 0, 0x0213);
+                Assert.True(IsAbove(a, application));
+                Assert.True(IsAbove(b, application));
+                Assert.True(IsAbove(input.Handle, application));
+
+                DesktopWindowLayer.RepairOwnedOrder(owner, [a, b, input.Handle, invisible]);
+                Assert.True(IsAbove(application, a) && IsAbove(application, b));
+                Assert.True(IsAbove(a, owner) && IsAbove(b, owner));
+                Assert.True(IsAbove(input.Handle, application));
+                Assert.False(input.IsDesktopHosted);
+                Assert.False(IsWindowVisible(invisible));
+                Assert.False(first.IsActive || second.IsActive);
+
+                // No positioning requests in a healthy group, even with the
+                // opposite registration order or a storm of notifications.
+                var changes = 0;
+                nint CountChanges(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
+                {
+                    if (message == 0x0046) changes++; // WM_WINDOWPOSCHANGING
+                    return 0;
+                }
+                HwndSource.FromHwnd(a)!.AddHook(CountChanges);
+                HwndSource.FromHwnd(b)!.AddHook(CountChanges);
+                for (var index = 0; index < 100; index++)
+                    DesktopWindowLayer.RepairOwnedOrder(owner, [b, a]);
+                Assert.Equal(0, changes);
+            }
+            finally
+            {
+                hidden.Close();
+                detached.Close();
+                second.Close();
+                first.Close();
+                app.Close();
+                host.Close();
+            }
+        });
+
     private static Window CreateWindow() => new()
     {
         ShowActivated = false, ShowInTaskbar = false, WindowStyle = WindowStyle.None,

@@ -3,10 +3,59 @@ using static WitchDrawer.Native.Windows.User32Interop;
 
 namespace WitchDrawer.Native.Windows;
 
-/// <summary>Unowned boxes for the targeted Windows compatibility path, above the desktop view host.</summary>
+/// <summary>Maintains desktop windows below applications on both shell hosting paths.</summary>
 public static class DesktopWindowLayer
 {
+    private const uint PreviousWindow = 3; // GW_HWNDPREV
+    private const uint WindowOwner = 4; // GW_OWNER
+    private const uint NoOwnerZOrder = 0x0200;
+    private static readonly nint NotTopmost = -2;
+
     public static bool IsEnabled => DesktopWindowLayerPolicy.IsEnabled;
+
+    public static void RepairOwnedOrder(IReadOnlyCollection<nint> handles)
+    {
+        var foreground = ForegroundWindowMonitor.GetCurrentForegroundWindow();
+        if (foreground == 0 || ForegroundWindowMonitor.IsDesktopWindow(foreground))
+        {
+            // Explorer controls the owner chain during Show Desktop.
+            return;
+        }
+
+        RepairOwnedOrder(DesktopShellHost.ResolveOwner(GetShellWindow()), handles);
+    }
+
+    internal static void RepairOwnedOrder(nint owner, IReadOnlyCollection<nint> handles)
+    {
+        if (owner == 0 || handles.Count == 0) return;
+
+        // The order among boxes and widgets is immaterial. Leave the contiguous
+        // group immediately above the shell alone, even if its order changed.
+        var raised = new HashSet<nint>(handles);
+        var above = GetWindow(owner, PreviousWindow);
+        while (above != 0 && raised.Remove(above))
+        {
+            if (raised.Count == 0) return;
+            above = GetWindow(above, PreviousWindow);
+        }
+
+        // HWND_BOTTOM with SWP_NOOWNERZORDER can hide an owned window behind
+        // the desktop. Insert after the first non-member above the group instead.
+        if (above == 0) return;
+        var insertion = NormalBandInsertion(above);
+        foreach (var handle in raised)
+        {
+            // A click temporarily detaches the owner. Never end that interaction,
+            // restore a minimized window or pull Explorer along with the box.
+            if (GetWindow(handle, WindowOwner) != owner || !IsWindowVisible(handle) || IsIconic(handle)) continue;
+            SetWindowPos(handle, insertion, 0, 0, 0, 0,
+                SetWindowPosNoMove | SetWindowPosNoSize | SetWindowPosNoActivate | NoOwnerZOrder);
+        }
+    }
+
+    // Inserting directly after a topmost predecessor would promote the box.
+    private static nint NormalBandInsertion(nint above) =>
+        above != 0 && (GetWindowLongPtrW(above, -20) & 8) != 0 ? NotTopmost : above;
 
     public static void Configure(nint handle)
     {
@@ -54,12 +103,10 @@ public static class DesktopWindowLayer
             {
                 ShowWindow(handle, 4); // SW_SHOWNOACTIVATE
             }
-            var above = GetWindow(anchor, 3); // GW_HWNDPREV
+            var above = GetWindow(anchor, PreviousWindow);
             if (above != handle)
             {
-                // Inserting after a topmost predecessor would promote the box.
-                var insertion = above != 0 && (GetWindowLongPtrW(above, -20) & 8) != 0 ? (nint)(-2) : above;
-                SetWindowPos(handle, insertion, 0, 0, 0, 0,
+                SetWindowPos(handle, NormalBandInsertion(above), 0, 0, 0, 0,
                     SetWindowPosNoMove | SetWindowPosNoSize | SetWindowPosNoActivate);
             }
             anchor = handle;
@@ -68,7 +115,7 @@ public static class DesktopWindowLayer
 
     private static void ClearOwner(nint handle)
     {
-        if (GetWindow(handle, 4) != 0)
+        if (GetWindow(handle, WindowOwner) != 0)
         {
             SetWindowLongPtr(handle, WindowOwnerIndex, 0);
         }

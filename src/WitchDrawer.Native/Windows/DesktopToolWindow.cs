@@ -393,6 +393,15 @@ public sealed class DesktopToolWindow
     public static bool IsMouseActivationMessage(int message) =>
         message == MouseActivateMessage;
 
+    public static bool IsMouseButtonActivation(nint mouseActivateParameter)
+    {
+        // WM_MOUSEACTIVATE also fires for hover tracking. Only button presses
+        // (including double clicks) have a matching release to restore ownership.
+        var message = (int)((mouseActivateParameter >> 16) & 0xffff);
+        // Both client and non-client button messages are ordered DOWN, UP, DBLCLK.
+        return IsButtonUpMessage(message + 1) || IsButtonUpMessage(message - 1);
+    }
+
     /// <summary>
     /// WM_MOUSEACTIVATE result that delivers the mouse input without activating
     /// the desktop box. Returning this explicitly is more reliable than relying
@@ -402,16 +411,17 @@ public sealed class DesktopToolWindow
         MouseActivateWithoutActivation;
 
     public static bool IsMouseInteractionCompletionMessage(int message) =>
-        message is CancelModeMessage
-            or NonClientLeftButtonUpMessage
+        message is CancelModeMessage or ExitSizeMoveMessage || IsButtonUpMessage(message);
+
+    private static bool IsButtonUpMessage(int message) =>
+        message is NonClientLeftButtonUpMessage
             or NonClientRightButtonUpMessage
             or NonClientMiddleButtonUpMessage
             or NonClientXButtonUpMessage
             or LeftButtonUpMessage
             or RightButtonUpMessage
             or MiddleButtonUpMessage
-            or XButtonUpMessage
-            or ExitSizeMoveMessage;
+            or XButtonUpMessage;
 
     private static nint GetWindowLongPtr(nint windowHandle, int index)
     {

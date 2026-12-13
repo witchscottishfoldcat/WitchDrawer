@@ -169,7 +169,7 @@ public partial class DesktopBoxWindow
         {
             // Active window tracking can bypass WS_EX_NOACTIVATE. Always reject
             // mouse activation while preserving input, including on Windows 11.
-            if (!DesktopWindowLayer.IsEnabled)
+            if (!DesktopWindowLayer.IsEnabled && DesktopToolWindow.IsMouseButtonActivation(longParameter))
             {
                 // Only the legacy path owns the box from Explorer; detach before
                 // mouse input so the shell cannot record it as its last active popup.
@@ -179,20 +179,12 @@ public partial class DesktopBoxWindow
             return DesktopToolWindow.GetMouseActivateWithoutActivationResult();
         }
 
-        if (DesktopWindowLayer.IsEnabled)
+        if (DesktopWindowLayer.IsLayerChangeMessage(message, wordParameter, longParameter))
         {
-            if (DesktopToolWindow.IsMinimizeSystemCommand(message, wordParameter))
-            {
-                handled = true;
-            }
-            if (DesktopWindowLayer.IsLayerChangeMessage(message, wordParameter, longParameter))
-            {
-                NotifyDesktopLayerChanged();
-            }
-            return nint.Zero;
+            NotifyDesktopLayerChanged();
         }
 
-        if (DesktopToolWindow.IsMouseInteractionCompletionMessage(message))
+        if (!DesktopWindowLayer.IsEnabled && DesktopToolWindow.IsMouseInteractionCompletionMessage(message))
         {
             QueueRestoreDesktopOwnershipAfterMouseInput();
         }

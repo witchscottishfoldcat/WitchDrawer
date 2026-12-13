@@ -45,7 +45,6 @@ public sealed partial class DesktopBoxManager
                 return;
             }
 
-            var windowHandle = ForegroundWindowMonitor.GetCurrentForegroundWindow();
             var dispatcher = Application.Current?.Dispatcher;
             if (dispatcher is null || dispatcher.HasShutdownStarted)
             {
@@ -57,7 +56,7 @@ public sealed partial class DesktopBoxManager
                 {
                     if (!cancellationToken.IsCancellationRequested)
                     {
-                        ApplyForegroundWindow(windowHandle);
+                        ApplyForegroundWindow(ForegroundWindowMonitor.GetCurrentForegroundWindow());
                     }
                 },
                 System.Windows.Threading.DispatcherPriority.Background,
@@ -91,6 +90,9 @@ public sealed partial class DesktopBoxManager
             isDesktopWindow,
             isDesktopBoxWindow);
         SetDesktopForeground(desktopIsForeground);
+        // The shared group also contains widgets. A direct app-to-app switch
+        // can change its order without changing the desktop foreground flag.
+        QueueDesktopLayerUpdate();
 
         if (ShouldLowerMainWindowForShowDesktop(
                 desktopIsForeground,

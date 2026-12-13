@@ -17,14 +17,17 @@ public sealed class DesktopLayerMonitor : IDisposable
     private nint _desktopHook;
     private bool _disposed;
 
-    public DesktopLayerMonitor()
+    public DesktopLayerMonitor(bool reorderOnly = false)
     {
         _callback = OnEvent;
         // OUTOFCONTEXT (0): callbacks are delivered on the installing thread.
         // Skip our own SetWindowPos notifications to avoid feedback.
-        _foregroundHook = SetWinEventHook(Foreground, Foreground, 0, _callback, 0, 0, SkipOwnProcess);
-        _desktopHook = SetWinEventHook(Create, Reorder, 0, _callback, 0, 0, SkipOwnProcess);
-        if (_foregroundHook == 0 || _desktopHook == 0)
+        if (!reorderOnly)
+        {
+            _foregroundHook = SetWinEventHook(Foreground, Foreground, 0, _callback, 0, 0, SkipOwnProcess);
+        }
+        _desktopHook = SetWinEventHook(reorderOnly ? Reorder : Create, Reorder, 0, _callback, 0, 0, SkipOwnProcess);
+        if ((!reorderOnly && _foregroundHook == 0) || _desktopHook == 0)
         {
             var error = Marshal.GetLastWin32Error();
             Dispose();
@@ -42,12 +45,14 @@ public sealed class DesktopLayerMonitor : IDisposable
             {
                 return;
             }
-            var name = new StringBuilder(64);
+            var className = string.Empty;
             if (type != Foreground && window != _desktop)
             {
+                var name = new StringBuilder(64);
                 GetClassNameW(window, name, name.Capacity);
+                className = name.ToString();
             }
-            if (IsRelevantEvent(type, window == _desktop, name.ToString()))
+            if (IsRelevantEvent(type, window == _desktop, className))
             {
                 LayerChanged?.Invoke();
             }

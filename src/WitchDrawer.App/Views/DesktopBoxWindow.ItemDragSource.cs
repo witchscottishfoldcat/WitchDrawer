@@ -132,7 +132,16 @@ public partial class DesktopBoxWindow
 
         try
         {
-            DragDrop.DoDragDrop(dragSource, data, DragDropEffects.Move);
+            try
+            {
+                DragDrop.DoDragDrop(dragSource, data, DragDropEffects.Move);
+            }
+            finally
+            {
+                // OLE can consume button-up outside the source HWND. Restore the
+                // owner when the drag ends, before awaiting any file operations.
+                QueueRestoreDesktopOwnershipAfterMouseInput();
+            }
             var internalDropSucceeded = payload.WasDroppedInsideWitchDrawer
                 || ConsumeDroppedInsideWitchDrawer(payload);
             var cursorOverWindow = IsCursorOverWitchDrawerWindow();
