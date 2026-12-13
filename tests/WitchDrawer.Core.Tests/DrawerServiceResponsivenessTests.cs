@@ -48,9 +48,11 @@ public sealed class DrawerServiceResponsivenessTests
             }.ToString());
             connection.Open();
             using var transaction = connection.BeginTransaction(deferred: false);
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var returned = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
             var caller = new Thread(() =>
             {
+                started.SetResult();
                 try { returned.SetResult(invoke()); }
                 catch (Exception exception) { returned.SetException(exception); }
             }) { IsBackground = true };
@@ -60,6 +62,8 @@ public sealed class DrawerServiceResponsivenessTests
             var writePending = false;
             try
             {
+                // Measure the call while the lock is held, excluding thread startup on a busy runner.
+                await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
                 releasedCaller = await Task.WhenAny(returned.Task, Task.Delay(1000)) == returned.Task;
                 if (releasedCaller)
                 {

@@ -143,7 +143,7 @@ function Invoke-UpdateFiles($plan) {
                 if (Test-Path -LiteralPath $backup -PathType Leaf) {
                     # Restore only release files. The full backup can include user data
                     # that changed after the updated application started.
-                    & "$env:SystemRoot\System32\robocopy.exe" ([IO.Path]::GetDirectoryName($backup)) ([IO.Path]::GetDirectoryName($target)) ([IO.Path]::GetFileName($backup)) /IS /IT /COPY:DAT /R:1 /W:1 /NFL /NDL /NP
+                    & "$env:SystemRoot\System32\robocopy.exe" ([IO.Path]::GetDirectoryName($backup)) ([IO.Path]::GetDirectoryName($target)) ([IO.Path]::GetFileName($backup)) /IS /IT /IM /COPY:DAT /R:1 /W:1 /NFL /NDL /NP
                     if ($LASTEXITCODE -ge 8) { throw "Rollback copy failed with exit code $LASTEXITCODE." }
                 } elseif (Test-Path -LiteralPath $target -PathType Leaf) {
                     Remove-Item -LiteralPath $target -Force -ErrorAction Stop
@@ -153,7 +153,8 @@ function Invoke-UpdateFiles($plan) {
         } elseif ($plan.Operation -eq 'Apply') {
             $source = $payload
         } else { throw 'Invalid update operation.' }
-        & "$env:SystemRoot\System32\robocopy.exe" $source $app /E /IS /IT /COPY:DAT /DCOPY:DAT /R:1 /W:1 /NFL /NDL /NP
+        # Both apply and rollback need /IM when only the NTFS change time differs.
+        & "$env:SystemRoot\System32\robocopy.exe" $source $app /E /IS /IT /IM /COPY:DAT /DCOPY:DAT /R:1 /W:1 /NFL /NDL /NP
         exit $LASTEXITCODE
     } catch {
         Write-Error $_ -ErrorAction Continue

@@ -9,6 +9,16 @@ namespace WitchDrawer.Native.Tests;
 [SupportedOSPlatform("windows")]
 public sealed class UpdateFileOperationTests
 {
+    // NTFS tracks change time separately from last-write time. Robocopy can
+    // classify equal-size files with the same last-write time as Modified.
+    private static async Task MatchLastWriteTimesAsync(string source, string target)
+    {
+        var timestamp = DateTime.UtcNow.Date.AddDays(-1);
+        File.SetLastWriteTimeUtc(target, timestamp);
+        await Task.Delay(100); // Give the two metadata changes distinct filesystem ticks.
+        File.SetLastWriteTimeUtc(source, timestamp);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -36,6 +46,7 @@ public sealed class UpdateFileOperationTests
                 File.SetAttributes(Path.Combine(app, existingReleaseFile), FileAttributes.Hidden);
                 File.SetAttributes(Path.Combine(rollback, existingReleaseFile), FileAttributes.Hidden);
             }
+            await MatchLastWriteTimesAsync(Path.Combine(rollback, existingReleaseFile), Path.Combine(app, existingReleaseFile));
             await File.WriteAllTextAsync(Path.Combine(payload, introducedReleaseFile), "introduced");
             await File.WriteAllTextAsync(Path.Combine(app, introducedReleaseFile), "introduced");
             await File.WriteAllTextAsync(Path.Combine(rollback, userFile), "old-user-data");
@@ -92,6 +103,7 @@ public sealed class UpdateFileOperationTests
         {
             await File.WriteAllTextAsync(Path.Combine(app, "app.txt"), "old");
             await File.WriteAllTextAsync(Path.Combine(payload, "app.txt"), "new");
+            await MatchLastWriteTimesAsync(Path.Combine(payload, "app.txt"), Path.Combine(app, "app.txt"));
             var restrictedAcl = appDirectory.GetAccessControl();
             restrictedAcl.AddAccessRule(new FileSystemAccessRule(
                 WindowsIdentity.GetCurrent().User!, FileSystemRights.CreateFiles, AccessControlType.Deny));

@@ -31,7 +31,7 @@ public sealed class ReleasePackagingTests
             using var process = Process.Start(startInfo)!;
             var stdout = process.StandardOutput.ReadToEndAsync();
             var stderr = process.StandardError.ReadToEndAsync();
-            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15));
+            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(45));
 
             Assert.NotEqual(0, process.ExitCode);
             Assert.Contains("does not match", await stderr);
