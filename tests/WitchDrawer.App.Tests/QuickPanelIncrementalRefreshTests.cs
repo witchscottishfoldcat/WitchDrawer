@@ -53,7 +53,7 @@ public sealed class QuickPanelIncrementalRefreshTests
             panel.SearchText = "After";
             Assert.Same(originalFirst, Assert.Single(panel.Items));
         }
-        finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
+        finally { await DeleteWorkspaceAsync(root); }
     }
 
     [Fact]
@@ -99,7 +99,7 @@ public sealed class QuickPanelIncrementalRefreshTests
             Assert.Equal(second.Id, shown.Model.BoxId);
             Assert.True(File.Exists(shown.PathLabel));
         }
-        finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
+        finally { await DeleteWorkspaceAsync(root); }
     }
 
     private sealed class DesktopTestTarget(DesktopBoxViewModel viewModel) : IBoxContentRefreshTarget
@@ -151,7 +151,7 @@ public sealed class QuickPanelIncrementalRefreshTests
             Assert.Same(moved, Assert.Single(panel.Items));
             Assert.Null(logger.LastError);
         }
-        finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
+        finally { await DeleteWorkspaceAsync(root); }
     }
 
     [Fact]
@@ -203,10 +203,16 @@ public sealed class QuickPanelIncrementalRefreshTests
         }
         finally
         {
-            if (Directory.Exists(root))
-            {
-                Directory.Delete(root, recursive: true);
-            }
+            await DeleteWorkspaceAsync(root);
+        }
+    }
+
+    private static async Task DeleteWorkspaceAsync(string root)
+    {
+        for (var attempt = 0; Directory.Exists(root); attempt++)
+        {
+            try { Directory.Delete(root, recursive: true); return; }
+            catch (IOException) when (attempt < 5) { await Task.Delay(100 * (attempt + 1)); }
         }
     }
 

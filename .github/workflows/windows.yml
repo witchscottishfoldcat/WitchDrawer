@@ -11,6 +11,10 @@ permissions:
 
 jobs:
   windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [App, Core, Native]
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -24,5 +28,5 @@ jobs:
         run: dotnet restore WitchDrawer.sln
       - name: Build solution
         run: dotnet build WitchDrawer.sln --configuration Release --no-restore
-      - name: Run all test projects
-        run: dotnet test WitchDrawer.sln --configuration Release --no-build
+      - name: Run ${{ matrix.project }} tests
+        run: dotnet test tests/WitchDrawer.${{ matrix.project }}.Tests --configuration Release --no-build

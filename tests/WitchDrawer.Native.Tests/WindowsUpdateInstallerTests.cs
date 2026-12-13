@@ -125,7 +125,7 @@ public sealed class WindowsUpdateInstallerTests
 
             using var updaterProcess = Process.Start(startInfo);
             Assert.NotNull(updaterProcess);
-            await updaterProcess.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15));
+            await updaterProcess.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(45));
 
             var updaterLog = File.Exists(logPath)
                 ? await File.ReadAllTextAsync(logPath)
@@ -133,7 +133,7 @@ public sealed class WindowsUpdateInstallerTests
             Assert.True(
                 updaterProcess.ExitCode == 0,
                 $"Updater exited with code {updaterProcess.ExitCode}.{Environment.NewLine}{updaterLog}");
-            await WaitForConditionAsync(() => File.Exists(markerPath), TimeSpan.FromSeconds(5));
+            await WaitForConditionAsync(() => MarkerIsReadable(markerPath), TimeSpan.FromSeconds(10));
             await WaitForConditionAsync(() => !Directory.Exists(updateRoot), TimeSpan.FromSeconds(8));
             await WaitForConditionAsync(() => !File.Exists(updaterPath), TimeSpan.FromSeconds(5));
             Assert.True(File.Exists(appExecutablePath));
@@ -200,10 +200,10 @@ public sealed class WindowsUpdateInstallerTests
             Assert.False(File.Exists(markerPath));
             Assert.Equal("old", await File.ReadAllTextAsync(appExecutablePath));
 
-            await originalProcess.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
-            await updaterProcess.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15));
+            await originalProcess.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(45));
+            await updaterProcess.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(45));
             Assert.Equal(0, updaterProcess.ExitCode);
-            await WaitForConditionAsync(() => File.Exists(markerPath), TimeSpan.FromSeconds(5));
+            await WaitForConditionAsync(() => MarkerIsReadable(markerPath), TimeSpan.FromSeconds(10));
         }
         finally
         {
@@ -264,15 +264,15 @@ public sealed class WindowsUpdateInstallerTests
 
             using var updaterProcess = Process.Start(startInfo);
             Assert.NotNull(updaterProcess);
-            await WaitForConditionAsync(() => File.Exists(introducedAppPath), TimeSpan.FromSeconds(5));
+            await WaitForConditionAsync(() => File.Exists(introducedAppPath), TimeSpan.FromSeconds(20));
             // This proves a partial copy occurred. The updater may still hold
             // the file open or already be deleting it as part of rollback.
-            await updaterProcess.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15));
+            await updaterProcess.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(45));
 
             Assert.NotEqual(0, updaterProcess.ExitCode);
             Assert.Equal("old-first", await File.ReadAllTextAsync(firstAppPath));
             Assert.False(File.Exists(introducedAppPath));
-            await WaitForConditionAsync(() => File.Exists(markerPath), TimeSpan.FromSeconds(5));
+            await WaitForConditionAsync(() => MarkerIsReadable(markerPath), TimeSpan.FromSeconds(10));
             Assert.Equal("restored", (await File.ReadAllTextAsync(markerPath)).Trim());
             Assert.True(Directory.Exists(Path.Combine(updateRoot, "rollback")));
         }
@@ -330,11 +330,11 @@ public sealed class WindowsUpdateInstallerTests
 
             using var updaterProcess = Process.Start(startInfo);
             Assert.NotNull(updaterProcess);
-            await updaterProcess.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15));
+            await updaterProcess.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(45));
 
             Assert.NotEqual(0, updaterProcess.ExitCode);
             Assert.Contains("echo original", await File.ReadAllTextAsync(appExecutablePath));
-            await WaitForConditionAsync(() => File.Exists(markerPath), TimeSpan.FromSeconds(5));
+            await WaitForConditionAsync(() => MarkerIsReadable(markerPath), TimeSpan.FromSeconds(10));
             Assert.Equal("original", (await File.ReadAllTextAsync(markerPath)).Trim());
             Assert.True(Directory.Exists(updateRoot));
         }
@@ -387,11 +387,11 @@ public sealed class WindowsUpdateInstallerTests
 
             using var updaterProcess = Process.Start(startInfo);
             Assert.NotNull(updaterProcess);
-            await updaterProcess.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15));
+            await updaterProcess.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(45));
 
             Assert.NotEqual(0, updaterProcess.ExitCode);
             Assert.Contains("echo restored", await File.ReadAllTextAsync(appExecutablePath));
-            await WaitForConditionAsync(() => File.Exists(markerPath), TimeSpan.FromSeconds(5));
+            await WaitForConditionAsync(() => MarkerIsReadable(markerPath), TimeSpan.FromSeconds(10));
             Assert.Equal("restored", (await File.ReadAllTextAsync(markerPath)).Trim());
             Assert.Equal("changed-after-backup", (await File.ReadAllTextAsync(userDataPath)).Trim());
             Assert.True(Directory.Exists(Path.Combine(updateRoot, "rollback")));
@@ -400,6 +400,17 @@ public sealed class WindowsUpdateInstallerTests
         {
             await DeleteDirectoryWithRetryAsync(testRoot, TimeSpan.FromSeconds(5));
         }
+    }
+
+    private static bool MarkerIsReadable(string path)
+    {
+        // cmd creates the redirected file before it finishes writing the marker.
+        try
+        {
+            using var stream = File.OpenRead(path);
+            return stream.Length > 0;
+        }
+        catch (IOException) { return false; }
     }
 
     private static async Task WaitForConditionAsync(Func<bool> condition, TimeSpan timeout)

@@ -73,7 +73,7 @@ public sealed class BoxSizeSettingsTests
 
             viewModel.SetTargetBox(
                 new BoxViewModel(box, drawerService, BoxVisualStyle.Modern, false));
-            await Task.Delay(200);
+            await viewModel.WaitForPendingLoadsAsync().WaitAsync(TimeSpan.FromSeconds(10));
 
             Assert.True(viewModel.CanIncreaseColumns);
             Assert.True(viewModel.CanIncreaseRows);
@@ -293,7 +293,7 @@ public sealed class BoxSizeSettingsTests
 
             viewModel.SetTargetBox(boxViewModel);
             Assert.Equal(boxViewModel, viewModel.SelectedBox);
-            await Task.Delay(200);
+            await viewModel.WaitForPendingLoadsAsync().WaitAsync(TimeSpan.FromSeconds(10));
 
             await viewModel.UseFixedModeCommand.ExecuteAsync(null);
 
@@ -338,7 +338,7 @@ public sealed class BoxSizeSettingsTests
             var boxViewModel = new BoxViewModel(box, drawerService, BoxVisualStyle.Modern, false);
 
             viewModel.SetTargetBox(boxViewModel);
-            await Task.Delay(200);
+            await viewModel.WaitForPendingLoadsAsync().WaitAsync(TimeSpan.FromSeconds(10));
 
             // 桌面盒窗口上报内容实际占用 6 × 2 格。
             WeakReferenceMessenger.Default.Send(new BoxGridExtentChangedMessage(box.Id, 6, 2));
@@ -557,7 +557,7 @@ public sealed class BoxSizeSettingsTests
             var viewModel = new BoxSizeSettingsViewModel(drawerService, new RecordingLogger());
 
             viewModel.SetTargetBox(new BoxViewModel(fixedBox, drawerService, BoxVisualStyle.Modern, false));
-            await Task.Delay(200);
+            await viewModel.WaitForPendingLoadsAsync().WaitAsync(TimeSpan.FromSeconds(10));
             Assert.True(viewModel.IsFixedMode);
             Assert.Equal(6, viewModel.FixedColumns);
             Assert.Equal(3, viewModel.FixedRows);
@@ -570,7 +570,7 @@ public sealed class BoxSizeSettingsTests
             Assert.Equal(BoxSizeModeState.Adaptive.Rows, viewModel.FixedRows);
 
             // 新盒子没有已保存状态，异步加载完成后保持自适应默认值。
-            await Task.Delay(200);
+            await viewModel.WaitForPendingLoadsAsync().WaitAsync(TimeSpan.FromSeconds(10));
             Assert.False(viewModel.IsFixedMode);
             Assert.Equal(BoxSizeModeState.Adaptive.Columns, viewModel.FixedColumns);
             Assert.Equal(BoxSizeModeState.Adaptive.Rows, viewModel.FixedRows);
@@ -601,7 +601,7 @@ public sealed class BoxSizeSettingsTests
             // 不等固定盒的加载完成就切走：过期的加载结果不得覆盖新目标的已重置状态。
             viewModel.SetTargetBox(new BoxViewModel(fixedBox, drawerService, BoxVisualStyle.Modern, false));
             viewModel.SetTargetBox(new BoxViewModel(freshBox, drawerService, BoxVisualStyle.Modern, false));
-            await Task.Delay(300);
+            await viewModel.WaitForPendingLoadsAsync().WaitAsync(TimeSpan.FromSeconds(10));
 
             Assert.False(viewModel.IsFixedMode);
             Assert.Equal(BoxSizeModeState.Adaptive.Columns, viewModel.FixedColumns);
@@ -817,7 +817,7 @@ public sealed class FixedModeImportEnforcementTests
             Assert.NotNull(box);
 
             // 等选中盒的尺寸状态异步加载就位（否则写入守卫会拒绝模式切换）。
-            await Task.Delay(200);
+            await viewModel.BoxSizeSettings.WaitForPendingLoadsAsync().WaitAsync(TimeSpan.FromSeconds(10));
 
             // 选中即成为尺寸设置目标；切成固定 1×1（容量 1）。
             await viewModel.BoxSizeSettings.UseFixedModeCommand.ExecuteAsync(null);

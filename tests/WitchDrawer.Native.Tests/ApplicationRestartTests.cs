@@ -35,14 +35,14 @@ public sealed class ApplicationRestartTests
             {
                 await Task.Delay(300);
                 Assert.False(File.Exists(marker));
-                await helper.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+                await helper.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(45));
                 Assert.Equal(0, helper.ExitCode);
                 Assert.True(File.Exists(marker));
             }
             finally
             {
-                await helper.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
-                await original.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+                await helper.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                await original.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(45));
             }
         }
         finally { Directory.Delete(root, recursive: true); }

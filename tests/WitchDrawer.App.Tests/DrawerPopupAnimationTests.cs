@@ -66,10 +66,12 @@ public sealed class DrawerPopupAnimationTests
             animation.Prepare();
             var cache = surface.CacheMode;
             var second = animation.Start(36);
+            // Hold the new clock while the old completion is dispatched.
+            second.Controller!.Pause();
             first.Controller.SkipToFill();
-            PumpDispatcherUntil(() => second.CurrentTime > TimeSpan.Zero);
+            PumpDispatcherUntil(() => second.IsPaused);
             Assert.Same(cache, surface.CacheMode);
-            second.Controller!.SeekAlignedToLastTick(TimeSpan.FromMilliseconds(80), TimeSeekOrigin.BeginTime);
+            second.Controller.SeekAlignedToLastTick(TimeSpan.FromMilliseconds(80), TimeSeekOrigin.BeginTime);
             Assert.True(scale.ScaleX < 1);
             animation.Stop();
             Assert.False(surface.HasAnimatedProperties);

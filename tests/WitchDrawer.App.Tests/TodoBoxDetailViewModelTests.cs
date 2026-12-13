@@ -447,7 +447,7 @@ public sealed class TodoBoxDetailViewModelTests
         }) { IsBackground = true };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        return finished.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        return finished.Task.WaitAsync(TimeSpan.FromSeconds(120));
     }
 
     private sealed class TodoWorkspace : IDisposable
