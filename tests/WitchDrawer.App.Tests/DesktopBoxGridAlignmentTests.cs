@@ -637,6 +637,61 @@ public sealed class DesktopBoxGridAlignmentTests
         Assert.Null(failure);
     }
 
+    [Theory]
+    [InlineData(58, 1.5, false)]
+    [InlineData(65, 1.25, true)]
+    public void SecondaryPopup_ReattachesRecycledTilesAfterScrolling(int count, double dpi, bool namesVisible) =>
+        RunOnSta(() =>
+        {
+            var model = CreateViewModel(BoxType.Drawer, "4x4", false, namesVisible, false);
+            var total = model.DrawerCoverCapacity - 1 + count;
+            var now = DateTimeOffset.UtcNow;
+            for (var i = model.Items.Count; i < total; ++i)
+            {
+                model.Items.Add(new DrawerItemViewModel(new DrawerItem(Guid.NewGuid(), model.BoxId,
+                    $"Item {i}", ItemKind.File, null, null, i, now, now, i % 2, i / 2)));
+            }
+            model.SyncDrawerSecondaryFromItems();
+            var window = LoadWindow(model, dpi);
+            try
+            {
+                var popup = (Border)window.FindName("DrawerSecondaryPopupRoot");
+                popup.DataContext = model;
+                VisualTreeHelper.SetRootDpi(popup, new DpiScale(dpi, dpi));
+                popup.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                popup.Arrange(new Rect(popup.DesiredSize));
+                popup.UpdateLayout();
+                var list = FindDescendant<ListBox>(popup);
+                var panel = FindDescendant<CenteredUniformPanel>(list);
+                Assert.Equal(count, list.Items.Count);
+                Assert.True(panel.ExtentHeight > panel.ViewportHeight);
+
+                void CheckViewport()
+                {
+                    popup.UpdateLayout();
+                    var range = CenteredUniformPanel.CalculateVisibleItemRange(count, panel.Columns,
+                        panel.CellHeight, panel.VerticalOffset, panel.ViewportHeight, overscanRows: 1);
+                    Assert.Equal(range.LastIndex - range.FirstIndex + 1, VisualTreeHelper.GetChildrenCount(panel));
+                    for (var i = range.FirstIndex; i <= range.LastIndex; i++)
+                    {
+                        var tile = Assert.IsType<ListBoxItem>(VisualTreeHelper.GetChild(panel, i - range.FirstIndex));
+                        Assert.Same(list.ItemContainerGenerator.ContainerFromIndex(i), tile);
+                        Assert.Same(list.Items[i], tile.DataContext);
+                    }
+                }
+
+                CheckViewport();
+                for (var round = 0; round < 3; round++)
+                {
+                    for (var step = 0; step < 3; step++) { panel.MouseWheelDown(); CheckViewport(); }
+                    Assert.True(panel.VerticalOffset > 0);
+                    for (var step = 0; step < 3; step++) { panel.MouseWheelUp(); CheckViewport(); }
+                    Assert.Equal(0, panel.VerticalOffset);
+                }
+            }
+            finally { window.Close(); }
+        });
+
     private static T FindDescendant<T>(DependencyObject root, Func<T, bool>? predicate = null) where T : DependencyObject
     {
         var queue = new Queue<DependencyObject>();

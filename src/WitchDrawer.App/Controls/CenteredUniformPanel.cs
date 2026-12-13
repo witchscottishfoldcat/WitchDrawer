@@ -298,7 +298,9 @@ public sealed class CenteredUniformPanel : VirtualizingPanel, IScrollInfo
                     continue;
                 }
 
-                if (newlyRealized)
+                // A recycled container can already be associated with its new item
+                // while still detached by RemoveContainersOutside.
+                if (newlyRealized || !ReferenceEquals(VisualTreeHelper.GetParent(child), this))
                 {
                     if (childIndex >= InternalChildren.Count)
                     {
