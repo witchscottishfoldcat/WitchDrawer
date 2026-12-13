@@ -10,7 +10,7 @@ public sealed class ThemeOpacityControlTemplateTests
     [InlineData("IconFrameTransparency", "{loc:Text IconBackgroundTransparency}")]
     public void AppearanceControls_HaveIndependentBindingsAndAllowFullTransparency(string prefix, string label)
     {
-        var document = XDocument.Load(GetMainWindowXamlPath());
+        var document = XDocument.Load(GetSettingsPageXamlPath());
         var slider = Assert.Single(document.Descendants(PresentationNamespace + "Slider"),
             element => ((string?)element.Attribute("Value"))?.Contains(prefix + "Percent") == true);
         Assert.Equal("0", (string?)slider.Attribute("Minimum"));
@@ -32,7 +32,7 @@ public sealed class ThemeOpacityControlTemplateTests
     [Fact]
     public void TransparencySlider_ClickMovesDirectlyToPointer()
     {
-        var document = XDocument.Load(GetMainWindowXamlPath());
+        var document = XDocument.Load(GetSettingsPageXamlPath());
         var slider = Assert.Single(
             document.Descendants(PresentationNamespace + "Slider"),
             element => ((string?)element.Attribute("Value"))?.Contains("ThemeTransparencyPercent") == true);
@@ -43,7 +43,7 @@ public sealed class ThemeOpacityControlTemplateTests
     [Fact]
     public void TransparencyPercent_IsDirectlyEditable()
     {
-        var document = XDocument.Load(GetMainWindowXamlPath());
+        var document = XDocument.Load(GetSettingsPageXamlPath());
         var input = Assert.Single(
             document.Descendants(PresentationNamespace + "TextBox"),
             element => (string?)element.Attribute(XamlNamespace + "Name") == "ThemeTransparencyInput");
@@ -56,7 +56,7 @@ public sealed class ThemeOpacityControlTemplateTests
     [Fact]
     public void EditorOpacityFollow_IsExposedBesideTheTransparencySlider()
     {
-        var document = XDocument.Load(GetMainWindowXamlPath());
+        var document = XDocument.Load(GetSettingsPageXamlPath());
         var toggle = Assert.Single(
             document.Descendants(PresentationNamespace + "ToggleButton"),
             element => (string?)element.Attribute(XamlNamespace + "Name") == "EditorOpacityFollowToggle");
@@ -72,7 +72,7 @@ public sealed class ThemeOpacityControlTemplateTests
             (string?)toggle.Attribute("AutomationProperties.Name"));
     }
 
-    private static string GetMainWindowXamlPath() =>
+    private static string GetSettingsPageXamlPath() =>
         Path.GetFullPath(
             Path.Combine(
                 AppContext.BaseDirectory,
@@ -83,5 +83,6 @@ public sealed class ThemeOpacityControlTemplateTests
                 "..",
                 "src",
                 "WitchDrawer.App",
-                "MainWindow.xaml"));
+                "Views",
+                "SettingsPageView.xaml"));
 }

@@ -1,3 +1,4 @@
+using System.Windows.Threading;
 using System.Globalization;
 using System.Text.Json;
 using System.Threading;
@@ -52,9 +53,7 @@ public sealed partial class DesktopBoxManager : IBoxContentRefreshTarget
     private bool _desktopIsForeground;
     private CancellationTokenSource? _foregroundChangeCts;
     private long _showDesktopShortcutObservedUntilTick;
-    private GuideLineWindow? _verticalGuide;
-    private GuideLineWindow? _horizontalGuide;
-    private bool _isAdjustingPosition;
+    internal DesktopAlignment Alignment { get; init; } = new();
 
     public DesktopBoxManager(
         DrawerService drawerService,
@@ -77,7 +76,6 @@ public sealed partial class DesktopBoxManager : IBoxContentRefreshTarget
         if (DesktopWindowLayer.IsEnabled)
         {
             _logger.Info($"Desktop layer policy: event-driven compatibility for Windows 11 Pro for Workstations 23H2; OS={Environment.OSVersion.Version}.");
-            InitializeDesktopLayer();
         }
         else
         {
@@ -179,8 +177,6 @@ public sealed partial class DesktopBoxManager : IBoxContentRefreshTarget
                          && (affectedBoxId is null || id == affectedBoxId)).ToArray())
             {
                 var win = _windows[removedId];
-                win.LocationChanged -= OnWindowLocationChanged;
-                win.PreviewMouseLeftButtonUp -= OnWindowMouseUp;
                 win.AutoHideHoverEntered -= OnWindowAutoHideHoverEntered;
                 win.AutoHideHoverLeft -= OnWindowAutoHideHoverLeft;
                 win.DesktopLayerChanged -= QueueDesktopLayerUpdate;
@@ -191,6 +187,22 @@ public sealed partial class DesktopBoxManager : IBoxContentRefreshTarget
             if (removedHoveredWindow)
             {
                 ReevaluateAutoHide();
+            }
+
+            StartupBoxItems? initialItems = null;
+            if (startupSnapshot is not null && affectedBoxId is null)
+            {
+                var fileBoxes = boxes.Where(box => box.Type != WitchDrawer.Core.Models.BoxType.Todo
+                        && !_windows.ContainsKey(box.Id))
+                    .Select(box => box.Id).ToArray();
+                if (fileBoxes.Length > 1)
+                {
+                    try { initialItems = await StartupBoxItems.ReadAsync(_drawerService, fileBoxes); }
+                    catch (Exception exception)
+                    {
+                        _logger.Error(exception, "Startup batch read failed. Loading each box separately.");
+                    }
+                }
             }
 
             for (var index = 0; index < boxes.Count; index++)
@@ -243,30 +255,38 @@ public sealed partial class DesktopBoxManager : IBoxContentRefreshTarget
                     await viewModel.LoadSortModeAsync(startupSnapshot);
                     await viewModel.LoadSizeModeAsync(startupSnapshot);
 
+                    await viewModel.RefreshItemsAsync(null, initialItems);
+                    if (_closing || version != Volatile.Read(ref _refreshVersion)) return;
+                    if (startupSnapshot is not null)
+                    {
+                        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+                        if (_closing || version != Volatile.Read(ref _refreshVersion)) return;
+                    }
                     window = new DesktopBoxWindow(viewModel);
                     var requiresOverlapResolution =
-                        await PlaceWindowAsync(window, box.Id, index);
+                        await PlaceWindowAsync(window, box.Id, index, startupSnapshot);
 
+                    if (startupSnapshot is not null)
+                    {
+                        // A prepared HWND stays private until it can be shown. A new
+                        // refresh or shutdown may have won the race while input ran.
+                        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+                        if (_closing || version != Volatile.Read(ref _refreshVersion))
+                        {
+                            window.ForceClose();
+                            return;
+                        }
+                    }
                     _windows.Add(box.Id, window);
 
-                    window.LocationChanged += OnWindowLocationChanged;
+                    window.AttachAlignment(Alignment);
+                    if (DesktopWindowLayer.IsEnabled) Layer.Register(window);
                     window.DesktopLayerChanged += QueueDesktopLayerUpdate;
-                    window.PreviewMouseLeftButtonUp += OnWindowMouseUp;
                     window.AutoHideHoverEntered += OnWindowAutoHideHoverEntered;
                     window.AutoHideHoverLeft += OnWindowAutoHideHoverLeft;
                     window.ApplyAutoHideState(_autoHideSettings);
                     window.SetPositionChangedCallback(async (id) =>
                     {
-                        _isAdjustingPosition = true;
-                        try
-                        {
-                            PerformSnappingAndAlignment(window, applySnap: true);
-                        }
-                        finally
-                        {
-                            _isAdjustingPosition = false;
-                        }
-                        HideGuides();
                         window.RememberCurrentDisplayPosition();
                         await SavePositionAsync(id);
                     });
@@ -274,16 +294,15 @@ public sealed partial class DesktopBoxManager : IBoxContentRefreshTarget
                     // 先创建句柄：OnSourceInitialized 里完成挂桌面 + 沉底，
                     // 窗口首次可见时就已经在桌面层，不会先浮在最上层闪一帧再被压回。
                     new System.Windows.Interop.WindowInteropHelper(window).EnsureHandle();
-                    window.Show();
-                    MaintainDesktopLayer();
                     window.SetPositionLocked(isPositionLocked);
-                    window.SetDesktopForeground(_desktopIsForeground);
-                    window.QueueSendToBottom();
-                    await window.ViewModel.LoadAsync();
-                    // 首次布局的测量约束来自初始 HWND 尺寸，内容稳定后强制重测一次，
-                    // 否则窗口会一直停在错误的初始宽度（折叠抽屉盒封面两侧突出）。
-                    window.ResyncSizeToContent();
-                    window.UpdateLayout();
+                    // Configure already lowered the HWND. Show Desktop is the
+                    // only case where the initial owner needs another adjustment.
+                    if (_desktopIsForeground) window.SetDesktopForeground(true);
+                    window.Show();
+                    // Collapsed covers need one remeasure after the initial HWND constraint.
+                    // File grids already have their items when their first layout runs.
+                    if (viewModel.IsDrawerCollapsed) window.ResyncSizeToContent();
+                    if (!window.IsMeasureValid || !window.IsArrangeValid) window.UpdateLayout();
                     if (ClampWindowToCurrentWorkArea(window))
                     {
                         requiresOverlapResolution = true;
@@ -301,9 +320,10 @@ public sealed partial class DesktopBoxManager : IBoxContentRefreshTarget
                 {
                     window.ViewModel.UpdateBox(box, visualStyle);
                     window.SetPositionLocked(isPositionLocked);
+                    window.SetDesktopForeground(_desktopIsForeground);
                 }
 
-                window.SetDesktopForeground(_desktopIsForeground);
+                // In desktop-layer mode this coalesces into one render-priority pass.
                 window.QueueSendToBottom();
 
                 if (isNewWindow)
@@ -311,8 +331,9 @@ public sealed partial class DesktopBoxManager : IBoxContentRefreshTarget
                     // Each new WPF window builds a large visual tree. Render it and
                     // process input before constructing the next one. Existing-window
                     // refreshes have no such work and should complete without a yield.
-                    await System.Windows.Threading.Dispatcher.Yield(
-                        System.Windows.Threading.DispatcherPriority.Background);
+                    await Dispatcher.Yield(startupSnapshot is null
+                        ? DispatcherPriority.Background
+                        : DispatcherPriority.ContextIdle);
                 }
             }
 
@@ -341,10 +362,10 @@ public sealed partial class DesktopBoxManager : IBoxContentRefreshTarget
         if (request.PresentationOnly) return;
 
         if (request.BoxIds is null) await RefreshItemsAsync();
-        else foreach (var boxId in request.BoxIds) await RefreshItemsAsync(boxId);
+        else foreach (var boxId in request.BoxIds) await RefreshItemsAsync(boxId, request.Revision);
     }
 
-    public async Task RefreshItemsAsync(Guid? affectedBoxId = null)
+    public async Task RefreshItemsAsync(Guid? affectedBoxId = null, long? revision = null)
     {
         if (_closing)
         {
@@ -364,7 +385,7 @@ public sealed partial class DesktopBoxManager : IBoxContentRefreshTarget
                 if (_windows.TryGetValue(boxId, out var affectedWindow)
                     && affectedWindow.IsVisible)
                 {
-                    await affectedWindow.ViewModel.LoadAsync();
+                    await affectedWindow.ViewModel.RefreshItemsAsync(revision);
                 }
 
                 return;
@@ -399,7 +420,7 @@ public sealed partial class DesktopBoxManager : IBoxContentRefreshTarget
         {
             await Task.Delay(350);
         }
-        _desktopLayerHost = nint.Zero;
+        _layer?.ResetHost();
         if (_closing)
         {
             return;
@@ -416,8 +437,6 @@ public sealed partial class DesktopBoxManager : IBoxContentRefreshTarget
                 continue;
             }
 
-            window.LocationChanged -= OnWindowLocationChanged;
-            window.PreviewMouseLeftButtonUp -= OnWindowMouseUp;
             window.AutoHideHoverEntered -= OnWindowAutoHideHoverEntered;
             window.AutoHideHoverLeft -= OnWindowAutoHideHoverLeft;
             window.DesktopLayerChanged -= QueueDesktopLayerUpdate;
@@ -525,12 +544,9 @@ public sealed partial class DesktopBoxManager : IBoxContentRefreshTarget
     public async Task CloseAllAsync()
     {
         _closing = true;
-        DisposeDesktopLayer();
         await SaveAllPositionsAsync();
         foreach (var window in _windows.Values)
         {
-            window.LocationChanged -= OnWindowLocationChanged;
-            window.PreviewMouseLeftButtonUp -= OnWindowMouseUp;
             window.AutoHideHoverEntered -= OnWindowAutoHideHoverEntered;
             window.AutoHideHoverLeft -= OnWindowAutoHideHoverLeft;
             window.DesktopLayerChanged -= QueueDesktopLayerUpdate;
@@ -552,10 +568,6 @@ public sealed partial class DesktopBoxManager : IBoxContentRefreshTarget
         _desktopMouseButtonEvents.Writer.TryComplete();
         await _desktopMouseButtonProcessor;
 
-        _verticalGuide?.Close();
-        _verticalGuide = null;
-        _horizontalGuide?.Close();
-        _horizontalGuide = null;
         WeakReferenceMessenger.Default.UnregisterAll(this);
     }
 
@@ -578,41 +590,4 @@ public sealed partial class DesktopBoxManager : IBoxContentRefreshTarget
         int MissingCount);
 
     private sealed record LayoutBackupPayload(int Version, LayoutBackupPosition[] Positions);
-
-    private void OnWindowLocationChanged(object? sender, EventArgs e)
-    {
-        if (_isAdjustingPosition || _closing)
-        {
-            return;
-        }
-
-        if (sender is not DesktopBoxWindow draggedWindow)
-        {
-            return;
-        }
-
-        if (System.Windows.Input.Mouse.LeftButton != System.Windows.Input.MouseButtonState.Pressed)
-        {
-            HideGuides();
-            return;
-        }
-
-        _isAdjustingPosition = true;
-        try
-        {
-            PerformSnappingAndAlignment(draggedWindow, applySnap: false);
-        }
-        finally
-        {
-            _isAdjustingPosition = false;
-        }
-    }
-
-    private void OnWindowMouseUp(object sender, System.Windows.Input.MouseButtonEventArgs e)
-    {
-        HideGuides();
-        // Completed DragMove callbacks save the final snapped position. Saving on
-        // every click could race that write and persist an older display anchor.
-    }
-
 }

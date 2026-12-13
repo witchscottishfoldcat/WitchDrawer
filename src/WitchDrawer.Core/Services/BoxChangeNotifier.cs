@@ -8,12 +8,16 @@ public sealed class BoxContentChangedEventArgs : EventArgs
         => BoxIds = Array.AsReadOnly(boxIds.Distinct().ToArray());
 
     public IReadOnlyList<Guid> BoxIds { get; }
+    public long Revision { get; internal init; }
 }
 
 /// <summary>Publishes committed content changes, independently of the UI that initiated them.</summary>
 public sealed class BoxChangeNotifier(IAppLogger? logger = null)
 {
     private readonly AsyncLocal<ChangeBatch?> _currentBatch = new();
+
+    private long _revision;
+    public long Revision => Interlocked.Read(ref _revision);
 
     public event EventHandler<BoxContentChangedEventArgs>? ContentChanged;
 
@@ -38,7 +42,7 @@ public sealed class BoxChangeNotifier(IAppLogger? logger = null)
             if (batch.TryAdd(boxIds)) return;
         }
 
-        var change = new BoxContentChangedEventArgs(boxIds);
+        var change = new BoxContentChangedEventArgs(boxIds) { Revision = Interlocked.Increment(ref _revision) };
         if (ContentChanged is not { } handlers) return;
         foreach (EventHandler<BoxContentChangedEventArgs> handler in handlers.GetInvocationList())
         {

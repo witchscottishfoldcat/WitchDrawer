@@ -31,7 +31,8 @@ public sealed class DesktopBoxWindowTemplateTests
             element => (string?)element.Attribute(XamlNamespace + "Name") == "DrawerSecondaryPopupRoot");
         Assert.Equal("{DynamicResource DesktopBoxBorderBrush}", (string?)popup.Attribute("BorderBrush"));
         // The todo composer is not an icon background and keeps its theme brushes.
-        Assert.Single(document.Descendants(PresentationNamespace + "Border"),
+        var todoPanel = XDocument.Load(Path.Combine(Path.GetDirectoryName(GetDesktopBoxWindowXamlPath())!, "DesktopTodoPanel.xaml"));
+        Assert.Single(todoPanel.Descendants(PresentationNamespace + "Border"),
             element => (string?)element.Attribute("Background") == "{DynamicResource GlassInnerBrush}");
     }
 
@@ -86,8 +87,11 @@ public sealed class DesktopBoxWindowTemplateTests
     public void SelectionStyles_AreLoadedFromAnIsolatedResourceDictionary()
     {
         var document = XDocument.Load(GetDesktopBoxWindowXamlPath());
+        Assert.Single(document.Descendants(), element => element.Name.LocalName == "DesktopBoxResources");
+        var styles = XDocument.Load(Path.Combine(Path.GetDirectoryName(GetDesktopBoxWindowXamlPath())!,
+            "Styles", "DesktopBoxResources.xaml"));
         var sources =
-            document.Descendants(PresentationNamespace + "ResourceDictionary")
+            styles.Descendants(PresentationNamespace + "ResourceDictionary")
                 .Attributes("Source")
                 .Select(attribute => attribute.Value)
                 .ToArray();
@@ -331,7 +335,7 @@ public sealed class DesktopBoxWindowTemplateTests
     [Fact]
     public void TodoOverlayScrollBar_DoesNotOverlapRightResizeThumb()
     {
-        var windowDocument = XDocument.Load(GetDesktopBoxWindowXamlPath());
+        var windowDocument = XDocument.Load(Path.Combine(Path.GetDirectoryName(GetDesktopBoxWindowXamlPath())!, "DesktopTodoPanel.xaml"));
         var styleDocument = XDocument.Load(GetDesktopBoxControlStylesXamlPath());
         var editorDocument = XDocument.Load(GetTodoTitleEditorXamlPath());
         Assert.Equal(

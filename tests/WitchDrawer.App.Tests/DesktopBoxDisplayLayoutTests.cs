@@ -185,15 +185,25 @@ public sealed class DesktopBoxDisplayLayoutTests
     }
 
     [Fact]
-    public void OrdinaryMouseUp_DoesNotStartAnotherPositionWrite()
+    public void OrdinaryMouseUp_DoesNotStartAnotherPositionWrite() => DesktopLayerUpdateQueueTests.RunSta(() =>
     {
-        // A click needs only to hide guides. Neither a live HWND nor the services
-        // used to capture/write a position should be accessed by this event.
-        var manager = (DesktopBoxManager)RuntimeHelpers.GetUninitializedObject(typeof(DesktopBoxManager));
-        var window = (DesktopBoxWindow)RuntimeHelpers.GetUninitializedObject(typeof(DesktopBoxWindow));
-        var handler = typeof(DesktopBoxManager).GetMethod("OnWindowMouseUp", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        Assert.Null(handler.Invoke(manager, [window, null]));
-    }
+        var alignment = new DesktopAlignment();
+        var source = new Window { ShowActivated = false, ShowInTaskbar = false, Opacity = 0 };
+        var nearby = new Window { ShowActivated = false, ShowInTaskbar = false, Opacity = 0 };
+        var before = new Rect(103, 100, 300, 200);
+        var current = before;
+        alignment.Register(source, () => current);
+        alignment.Register(nearby, () => new Rect(100, 400, 300, 200));
+        try
+        {
+            source.Show();
+            nearby.Show();
+            // Within snapping distance, releasing without a move must not change the saved origin.
+            alignment.DragMove(source, () => { }, (x, y) => current.Location = new Point(x, y));
+            Assert.False(DesktopBoxWindow.HasPositionChanged(before, current));
+        }
+        finally { source.Close(); nearby.Close(); }
+    });
 
     private static DesktopBoxWindow CreateHookReceiver()
     {

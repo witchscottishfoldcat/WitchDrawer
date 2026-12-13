@@ -1,4 +1,6 @@
 bin/
+bin-verify/
+bin-investigation/
 obj/
 .vs/
 .idea/

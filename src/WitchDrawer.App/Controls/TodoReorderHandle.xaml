@@ -11,9 +11,15 @@
                 <Path x:Name="Grip" Width="6" Height="12" VerticalAlignment="Center"
                       Data="M1,1 h0.1 M5,1 h0.1 M1,6 h0.1 M5,6 h0.1 M1,11 h0.1 M5,11 h0.1"
                       Stroke="{DynamicResource TextMutedBrush}" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                      StrokeThickness="2" Opacity="0.65" />
+                      StrokeThickness="2" Opacity="0" />
             </Border>
             <ControlTemplate.Triggers>
+                <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                    <Setter TargetName="Grip" Property="Opacity" Value="0.7" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsKeyboardFocusWithin, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                    <Setter TargetName="Grip" Property="Opacity" Value="0.7" />
+                </DataTrigger>
                 <Trigger Property="IsMouseOver" Value="True">
                     <Setter TargetName="Grip" Property="Stroke" Value="{DynamicResource AccentBrush}" />
                     <Setter TargetName="Grip" Property="Opacity" Value="1" />

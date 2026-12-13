@@ -250,7 +250,23 @@ public sealed class FileCommandTests
         using var w = await Workspace.CreateAsync();
         var item = await w.Service.ImportPathAsync(w.Box.Id, w.Source("moved", "payload"));
         var second = await w.Service.CreateBoxAsync("second", BoxType.Normal);
-        await w.Service.MoveItemToBoxAsync(item.Id, second.Id);
+        await w.Service.MoveItemToBoxAsync(item.Id, second.Id, 2, 3, expectedBoxId: w.Box.Id);
+        var other = await w.Service.ImportPathAsync(w.Box.Id, w.Source("other", "other"));
+        await w.Service.MoveItemToBoxAsync(other.Id, w.Box.Id, 0, 0, expectedBoxId: w.Box.Id);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            w.Service.UpdateItemGridPositionAsync(item.Id, 9, 9, expectedBoxId: w.Box.Id));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            w.Service.UpdateItemGridPositionsAsync(new Dictionary<Guid, (int, int)>
+            {
+                [other.Id] = (8, 8),
+                [item.Id] = (9, 9)
+            }, expectedBoxId: w.Box.Id));
+        Assert.Equal(0, (await w.Repository.GetItemAsync(other.Id))!.GridColumn);
+        Assert.Equal(2, (await w.Repository.GetItemAsync(item.Id))!.GridColumn);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            w.Service.MoveItemToBoxAsync(item.Id, w.Box.Id, expectedBoxId: w.Box.Id));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            w.Service.ExportItemToDirectoryAsync(item.Id, Path.GetDirectoryName(other.SourcePath!)!, expectedBoxId: w.Box.Id));
         await Assert.ThrowsAsync<InvalidOperationException>(() => w.Service.RenameItemAsync(w.Box.Id, item.Id, "wrong.txt"));
         await Assert.ThrowsAsync<InvalidOperationException>(() => w.Service.DeleteItemFromBoxAsync(w.Box.Id, item.Id));
         var current = await w.Repository.GetItemAsync(item.Id);
@@ -439,6 +455,86 @@ public sealed class FileCommandTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => w.Service.CopyPathToBoxAsync(w.Box.Id, source, new CancellationToken(true)));
         Assert.Equal("preserved", File.ReadAllText(source));
         Assert.Empty(await w.Service.GetItemsAsync(w.Box.Id));
+        Assert.Empty(await w.Repository.GetPendingFileOperationsAsync());
+    }
+
+    [Fact]
+    public async Task BatchImport_ReservesNamesAndStopsAtRemainingCapacityAcrossChunks()
+    {
+        using var w = await Workspace.CreateAsync();
+        var requests = Enumerable.Range(0, 73).Select(i =>
+        {
+            var path = Path.Combine(Directory.CreateDirectory(Path.Combine(w.Root, $"dir{i}")).FullName, "item.txt");
+            File.WriteAllText(path, i.ToString());
+            return new FileImportRequest(path);
+        }).ToArray();
+        File.WriteAllText(Path.Combine(w.Box.StoragePath!, "item (1).txt"), "preserved");
+        var result = await w.Service.ImportPathsAsync(w.Box.Id, requests, capacity: 69);
+
+        Assert.IsType<BoxFullException>(result.Failure);
+        Assert.Equal(69, result.Imported.Count);
+        Assert.Equal("item.txt", result.Imported[0].DisplayName);
+        Assert.Equal("item (69).txt", result.Imported[^1].DisplayName);
+        Assert.Equal("preserved", File.ReadAllText(Path.Combine(w.Box.StoragePath!, "item (1).txt")));
+        Assert.Equal(Enumerable.Range(0, 69).Select(i => i.ToString()),
+            result.Imported.Select(item => File.ReadAllText(item.StoredPath!)));
+        Assert.All(requests.Skip(69), request => Assert.True(File.Exists(request.Path)));
+        Assert.Empty(await w.Repository.GetPendingFileOperationsAsync());
+    }
+
+    [Fact]
+    public async Task BatchImport_MoveFailureCommitsPrefixAndReleasesUnattemptedIntents()
+    {
+        using var w = await Workspace.CreateAsync();
+        var first = w.Source("first", "moved");
+        var blocked = w.Source("blocked", "locked");
+        var last = w.Source("last", "untouched");
+        using (File.Open(blocked, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            var result = await w.Service.ImportPathsAsync(w.Box.Id, [new(first), new(blocked), new(last)]);
+            Assert.IsAssignableFrom<IOException>(result.Failure);
+            Assert.Equal("moved", File.ReadAllText(Assert.Single(result.Imported).StoredPath!));
+        }
+        Assert.Equal("locked", File.ReadAllText(blocked));
+        Assert.Equal("untouched", File.ReadAllText(last));
+        Assert.Empty(await w.Repository.GetPendingFileOperationsAsync());
+        Assert.Single(await w.Repository.GetItemsAsync(w.Box.Id));
+        Assert.Equal("last.txt", (await w.Service.ImportPathAsync(w.Box.Id, last)).DisplayName);
+    }
+
+    [Fact]
+    public async Task BatchImport_CompensatesOnlyFailedRecordAfterCommitRollback()
+    {
+        using var w = await Workspace.CreateAsync();
+        await w.Sql("CREATE TRIGGER FailOne BEFORE INSERT ON Items WHEN NEW.DisplayName = 'bad.txt' BEGIN SELECT RAISE(ABORT, 'fixture'); END;");
+        var failed = w.Source("bad", "restore");
+        var result = await w.Service.ImportPathsAsync(w.Box.Id,
+            [new(w.Source("a", "a")), new(failed), new(w.Source("b", "b"))]);
+
+        Assert.IsType<IOException>(result.Failure);
+        Assert.Equal("restore", File.ReadAllText(failed));
+        Assert.Equal(["a.txt", "b.txt"], result.Imported.Select(item => item.DisplayName));
+        Assert.Equal(2, (await w.Repository.GetItemsAsync(w.Box.Id)).Count);
+        Assert.Empty(await w.Repository.GetPendingFileOperationsAsync());
+    }
+
+    [Theory]
+    [InlineData(BoxType.Normal)]
+    [InlineData(BoxType.Mapping)]
+    public async Task BatchImport_InvalidSourceKeepsValidPrefix(BoxType type)
+    {
+        using var w = await Workspace.CreateAsync();
+        var box = await w.Service.CreateBoxAsync("prefix", type);
+        var a = w.Source("a", "a");
+        var b = w.Source("b", "b");
+        var untouched = w.Source("c", "c");
+        var result = await w.Service.ImportPathsAsync(box.Id, [new(a), new(b), new(a + ".missing"), new(untouched)]);
+
+        Assert.IsType<FileNotFoundException>(result.Failure);
+        Assert.Equal(2, result.Imported.Count);
+        Assert.Equal(type == BoxType.Mapping, File.Exists(a));
+        Assert.Equal(type == BoxType.Mapping, File.Exists(b));
+        Assert.True(File.Exists(untouched));
         Assert.Empty(await w.Repository.GetPendingFileOperationsAsync());
     }
 

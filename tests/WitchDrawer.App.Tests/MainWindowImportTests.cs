@@ -12,6 +12,50 @@ namespace WitchDrawer.App.Tests;
 
 public sealed class MainWindowImportTests
 {
+    private static MainViewModel CreateModel(string root, AppPaths paths, DrawerRepository repository, DrawerService service)
+    {
+        var logger = new NoOpLogger();
+        var launcher = new NoOpLauncher();
+        var styles = new BoxVisualStyleStore(service, logger);
+        var quickPanel = new QuickPanelViewModel(service, launcher, logger, styles);
+        return MainViewModelFactory.Create(service, new TodoService(repository), launcher,
+            new WitchDrawer.Native.Files.ShellChangeNotifierService(), logger,
+            quickPanel, new UpdateService(logger), styles,
+            new BoxPositionLockStateStore(service, logger), paths,
+            new DataStorageMigrationService(paths, repository,
+                new StorageLocationStore(Path.Combine(root, StorageLocationStore.ConfigFileName))),
+            new AutoHideSettingsStore(service));
+    }
+
+    [Fact]
+    public async Task DeleteFromOldSelection_LeavesMovedFileInCurrentBox()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "WitchDrawer.StaleSelection", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new AppPaths(root);
+            var repository = new DrawerRepository(paths.DatabasePath);
+            var service = new DrawerService(paths, repository);
+            await service.InitializeAsync();
+            var first = (await service.GetBoxesAsync()).First(box => box.Type == BoxType.Normal);
+            var other = await service.CreateBoxAsync("other", BoxType.Normal);
+            var source = Path.Combine(root, "moved.txt");
+            await File.WriteAllTextAsync(source, "payload");
+            var item = await service.ImportPathAsync(first.Id, source);
+            var stale = new DrawerItemViewModel(item);
+            var main = CreateModel(root, paths, repository, service);
+            await service.MoveItemToBoxAsync(item.Id, other.Id, expectedBoxId: first.Id);
+
+            await main.DeleteItemCommand.ExecuteAsync(stale);
+
+            var current = await repository.GetItemAsync(item.Id);
+            Assert.Equal(other.Id, current!.BoxId);
+            Assert.False(File.Exists(source));
+            Assert.Equal("payload", await File.ReadAllTextAsync(current.StoredPath!));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
+    }
+
     [Fact]
     public async Task RenameAndStyleChange_KeepCollectionsAndPublishOnlyAffectedPresentation()
     {
@@ -27,17 +71,7 @@ public sealed class MainWindowImportTests
             var source = Path.Combine(root, "synthetic.txt");
             await File.WriteAllTextAsync(source, "fixture");
             await service.ImportPathAsync(first.Id, source);
-            var logger = new NoOpLogger();
-            var launcher = new NoOpLauncher();
-            var styles = new BoxVisualStyleStore(service, logger);
-            var quickPanel = new QuickPanelViewModel(service, launcher, logger, styles);
-            var model = MainViewModelFactory.Create(service, new TodoService(repository), launcher,
-                new WitchDrawer.Native.Files.ShellChangeNotifierService(), logger,
-                quickPanel, new UpdateService(logger), styles,
-                new BoxPositionLockStateStore(service, logger), paths,
-                new DataStorageMigrationService(paths, repository,
-                    new StorageLocationStore(Path.Combine(root, StorageLocationStore.ConfigFileName))),
-                new AutoHideSettingsStore(service));
+            var model = CreateModel(root, paths, repository, service);
             await model.LoadAsync();
             Assert.Equal(first.Id, model.SelectedBox!.Id);
             var originalBoxes = model.Boxes.ToArray();

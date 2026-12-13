@@ -1,0 +1,192 @@
+<UserControl x:Class="WitchDrawer.App.Views.LayoutBackupCard"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="clr-namespace:WitchDrawer.App.Localization"
+             xmlns:views="clr-namespace:WitchDrawer.App.Views"
+        Focusable="False" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+    <Border Background="{DynamicResource PanelBrush}"
+            BorderBrush="{DynamicResource BorderBrushSoft}"
+            BorderThickness="1"
+            CornerRadius="12"
+            Padding="10"
+            Margin="0,0,0,6">
+        <StackPanel>
+            <TextBlock TextWrapping="Wrap" Text="{loc:Text DesktopBoxLayout}"
+                       FontWeight="SemiBold"
+                       FontSize="13"
+                       Foreground="{DynamicResource TextPrimaryBrush}" />
+            <TextBlock Text="{loc:Text SaveAllBoxPositionsInThreeSeparateSlotsAnd}"
+                       Margin="0,2,0,7"
+                       FontSize="11.5"
+                       TextWrapping="Wrap"
+                       Foreground="{DynamicResource TextMutedBrush}" />
+
+            <Border Background="{DynamicResource PanelAltBrush}"
+                    BorderBrush="{DynamicResource BorderBrushSoft}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="8,5"
+                    Margin="0,0,0,4">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock TextWrapping="Wrap" Text="{loc:Text BackupSlot1}"
+                                   VerticalAlignment="Center"
+                                   FontSize="12"
+                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+                        <TextBlock TextWrapping="Wrap" x:Name="LayoutBackupSlot1Status"
+                                   Text="{loc:Text Empty}"
+                                   Margin="8,0,0,0"
+                                   VerticalAlignment="Center"
+                                   FontSize="10.5"
+                                   Foreground="{DynamicResource TextMutedBrush}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                        <Button x:Name="LayoutBackupSlot1RecordButton"
+                                Content="{loc:Text Save}"
+                                Tag="1"
+                                Click="OnRecordLayoutBackupClicked"
+                                AutomationProperties.Name="{loc:Text SaveLayoutToBackupSlot1}"
+                                Style="{StaticResource GhostButtonStyle}"
+                                Height="26"
+                                Padding="11,0"
+                                Margin="0,0,5,0" />
+                        <Button x:Name="LayoutBackupSlot1RestoreButton"
+                                Content="{loc:Text Restore}"
+                                Tag="1"
+                                Click="OnRestoreLayoutBackupClicked"
+                                AutomationProperties.Name="{loc:Text RestoreLayoutFromBackupSlot1}"
+                                Style="{StaticResource PrimaryButtonStyle}"
+                                Visibility="Collapsed"
+                                Height="26"
+                                Padding="11,0"
+                                Margin="0,0,5,0" />
+                        <Button x:Name="LayoutBackupSlot1DeleteButton"
+                                Content="{loc:Text Delete}"
+                                Tag="1"
+                                Click="OnDeleteLayoutBackupClicked"
+                                AutomationProperties.Name="{loc:Text DeleteLayoutInBackupSlot1}"
+                                Style="{StaticResource DangerButtonStyle}"
+                                Visibility="Collapsed"
+                                Height="26"
+                                Padding="10,0" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <Border Background="{DynamicResource PanelAltBrush}"
+                    BorderBrush="{DynamicResource BorderBrushSoft}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="8,5"
+                    Margin="0,0,0,4">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock TextWrapping="Wrap" Text="{loc:Text BackupSlot2}"
+                                   VerticalAlignment="Center"
+                                   FontSize="12"
+                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+                        <TextBlock TextWrapping="Wrap" x:Name="LayoutBackupSlot2Status"
+                                   Text="{loc:Text Empty}"
+                                   Margin="8,0,0,0"
+                                   VerticalAlignment="Center"
+                                   FontSize="10.5"
+                                   Foreground="{DynamicResource TextMutedBrush}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                        <Button x:Name="LayoutBackupSlot2RecordButton"
+                                Content="{loc:Text Save}"
+                                Tag="2"
+                                Click="OnRecordLayoutBackupClicked"
+                                AutomationProperties.Name="{loc:Text SaveLayoutToBackupSlot2}"
+                                Style="{StaticResource GhostButtonStyle}"
+                                Height="26"
+                                Padding="11,0"
+                                Margin="0,0,5,0" />
+                        <Button x:Name="LayoutBackupSlot2RestoreButton"
+                                Content="{loc:Text Restore}"
+                                Tag="2"
+                                Click="OnRestoreLayoutBackupClicked"
+                                AutomationProperties.Name="{loc:Text RestoreLayoutFromBackupSlot2}"
+                                Style="{StaticResource PrimaryButtonStyle}"
+                                Visibility="Collapsed"
+                                Height="26"
+                                Padding="11,0"
+                                Margin="0,0,5,0" />
+                        <Button x:Name="LayoutBackupSlot2DeleteButton"
+                                Content="{loc:Text Delete}"
+                                Tag="2"
+                                Click="OnDeleteLayoutBackupClicked"
+                                AutomationProperties.Name="{loc:Text DeleteLayoutInBackupSlot2}"
+                                Style="{StaticResource DangerButtonStyle}"
+                                Visibility="Collapsed"
+                                Height="26"
+                                Padding="10,0" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <Border Background="{DynamicResource PanelAltBrush}"
+                    BorderBrush="{DynamicResource BorderBrushSoft}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="8,5">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock TextWrapping="Wrap" Text="{loc:Text BackupSlot3}"
+                                   VerticalAlignment="Center"
+                                   FontSize="12"
+                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+                        <TextBlock TextWrapping="Wrap" x:Name="LayoutBackupSlot3Status"
+                                   Text="{loc:Text Empty}"
+                                   Margin="8,0,0,0"
+                                   VerticalAlignment="Center"
+                                   FontSize="10.5"
+                                   Foreground="{DynamicResource TextMutedBrush}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                        <Button x:Name="LayoutBackupSlot3RecordButton"
+                                Content="{loc:Text Save}"
+                                Tag="3"
+                                Click="OnRecordLayoutBackupClicked"
+                                AutomationProperties.Name="{loc:Text SaveLayoutToBackupSlot3}"
+                                Style="{StaticResource GhostButtonStyle}"
+                                Height="26"
+                                Padding="11,0"
+                                Margin="0,0,5,0" />
+                        <Button x:Name="LayoutBackupSlot3RestoreButton"
+                                Content="{loc:Text Restore}"
+                                Tag="3"
+                                Click="OnRestoreLayoutBackupClicked"
+                                AutomationProperties.Name="{loc:Text RestoreLayoutFromBackupSlot3}"
+                                Style="{StaticResource PrimaryButtonStyle}"
+                                Visibility="Collapsed"
+                                Height="26"
+                                Padding="11,0"
+                                Margin="0,0,5,0" />
+                        <Button x:Name="LayoutBackupSlot3DeleteButton"
+                                Content="{loc:Text Delete}"
+                                Tag="3"
+                                Click="OnDeleteLayoutBackupClicked"
+                                AutomationProperties.Name="{loc:Text DeleteLayoutInBackupSlot3}"
+                                Style="{StaticResource DangerButtonStyle}"
+                                Visibility="Collapsed"
+                                Height="26"
+                                Padding="10,0" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </StackPanel>
+    </Border>
+</UserControl>

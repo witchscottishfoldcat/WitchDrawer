@@ -626,8 +626,7 @@ public sealed class DrawerServiceTests
         var second = workspace.Service.ImportPathAsync(secondBox.Id, source);
         try
         {
-            // Both calls can validate the same path while a previous move holds the gate.
-            await Task.Delay(300);
+            // Both requests queue before validating the source on the worker pool.
             Assert.False(first.IsCompleted);
             Assert.False(second.IsCompleted);
         }
@@ -1564,7 +1563,8 @@ public sealed class DrawerServiceTests
             workspace.Service.FileOperationGate.Release();
         }
         var items = await Task.WhenAll(first, second);
-        Assert.Equal(new[] { "file (1).txt", "file.txt" }, items.Select(x => x.DisplayName).OrderBy(x => x));
+        Assert.Equal("file.txt", items[0].DisplayName);
+        Assert.Equal("file (1).txt", items[1].DisplayName);
         Assert.Equal(new[] { "a", "b" }, items.Select(x => File.ReadAllText(x.StoredPath!)).OrderBy(x => x));
         Assert.Empty(await workspace.Repository.GetPendingFileOperationsAsync());
     }

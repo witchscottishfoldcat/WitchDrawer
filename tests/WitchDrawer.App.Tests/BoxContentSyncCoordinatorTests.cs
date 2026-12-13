@@ -7,6 +7,37 @@ namespace WitchDrawer.App.Tests;
 public sealed class BoxContentSyncCoordinatorTests
 {
     [Fact]
+    public async Task ConcurrentCommandAndNotificationShareReadButNewerCommitIsNotLost()
+    {
+        long revision = 1;
+        var refresh = new BoxItemsRefresh(() => revision);
+        var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reads = 0;
+        Task Read() { reads++; return pending.Task; }
+
+        var command = refresh.RunAsync(revision, Read);
+        var notification = refresh.RunAsync(revision, Read);
+        var next = refresh.RunAsync(++revision, Read);
+        Assert.Equal(1, reads);
+        pending.SetResult();
+        await Task.WhenAll(command, notification, next);
+        Assert.Equal(2, reads);
+        await refresh.RunAsync(null, Read);
+        Assert.Equal(3, reads);
+    }
+
+    [Fact]
+    public async Task FailedReadCanRetrySameRevision()
+    {
+        var refresh = new BoxItemsRefresh(() => 1);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            refresh.RunAsync(1, () => throw new InvalidOperationException()));
+        var retried = false;
+        await refresh.RunAsync(1, () => { retried = true; return Task.CompletedTask; });
+        Assert.True(retried);
+    }
+
+    [Fact]
     public void PresentationRequest_MergesWithCommittedContentWithoutLosingContentRefresh()
     {
         var boxId = Guid.NewGuid();

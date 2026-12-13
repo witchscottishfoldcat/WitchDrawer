@@ -1,0 +1,714 @@
+<UserControl x:Class="WitchDrawer.App.Views.SettingsPageView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="clr-namespace:WitchDrawer.App.Localization"
+             xmlns:views="clr-namespace:WitchDrawer.App.Views">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/WitchDrawer.App;component/Views/Styles/MainWindow/SettingsCardStyles.xaml" />
+                <ResourceDictionary Source="/WitchDrawer.App;component/Views/Styles/MainWindow/ThemeCardStyles.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </UserControl.Resources>
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0" Margin="0,0,0,7">
+            <TextBlock TextWrapping="Wrap" Text="{loc:Text Settings}"
+                       Foreground="{DynamicResource TextMutedBrush}"
+                       FontSize="11"
+                       FontWeight="SemiBold"
+                       />
+            <TextBlock TextWrapping="Wrap" Text="{loc:Text SystemSettings}"
+                       Margin="0,2,0,0"
+                       Foreground="{DynamicResource TextPrimaryBrush}"
+                       FontSize="24"
+                       FontWeight="SemiBold" />
+        </StackPanel>
+
+            <ScrollViewer Grid.Row="1" Margin="0,0,-12,0"
+                          Style="{StaticResource DrawerScrollViewerStyle}"
+                          VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled"
+                          PanningMode="VerticalOnly">
+            <StackPanel HorizontalAlignment="Stretch"
+                        VerticalAlignment="Top">
+                <Border Background="{DynamicResource PanelBrush}"
+                        BorderBrush="{DynamicResource BorderBrushSoft}"
+                        BorderThickness="1" CornerRadius="12"
+                        Padding="10" Margin="0,0,0,6">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                            <TextBlock TextWrapping="Wrap" Text="{loc:Text LanguageTitle}" FontSize="13" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextPrimaryBrush}" />
+                            <TextBlock Text="{loc:Text LanguageDescription}" Margin="0,2,0,0"
+                                       TextWrapping="Wrap" FontSize="11.5"
+                                       Foreground="{DynamicResource TextMutedBrush}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <RadioButton Content="English" GroupName="ApplicationLanguage"
+                                         IsChecked="{Binding Settings.IsEnglish, Mode=OneWay}"
+                                         Command="{Binding Settings.ChangeLanguageCommand}" CommandParameter="en"
+                                         AutomationProperties.Name="English" Margin="0,0,12,0"
+                                         Foreground="{DynamicResource TextPrimaryBrush}" />
+                            <RadioButton Content="简体中文" GroupName="ApplicationLanguage"
+                                         IsChecked="{Binding Settings.IsSimplifiedChinese, Mode=OneWay}"
+                                         Command="{Binding Settings.ChangeLanguageCommand}" CommandParameter="zh-CN"
+                                         AutomationProperties.Name="简体中文"
+                                         Foreground="{DynamicResource TextPrimaryBrush}" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+                <!-- Theme Settings Card -->
+                <Border Background="{DynamicResource PanelBrush}"
+                    BorderBrush="{DynamicResource BorderBrushSoft}"
+                    BorderThickness="1"
+                    CornerRadius="12"
+                    Padding="10"
+                    Margin="0,0,0,6">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock TextWrapping="Wrap" Text="{loc:Text Appearance}"
+                                   FontWeight="SemiBold"
+                                   FontSize="13"
+                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+                        <TextBlock TextWrapping="Wrap" Text="{loc:Text CurrentTheme, Value={Binding Settings.ThemeLabel}}"
+                                   Margin="0,2,0,0"
+                                   FontSize="11.5"
+                                   Foreground="{DynamicResource TextMutedBrush}" />
+                    </StackPanel>
+                    <UniformGrid Grid.Column="1" Columns="3" VerticalAlignment="Center">
+                        <Button Content="{loc:Text Light}"
+                                Command="{Binding Settings.ApplyMoeThemeCommand}"
+                                Style="{StaticResource MoeThemeChoiceButtonStyle}"
+                                Margin="0,0,6,0" />
+                        <Button Content="{loc:Text Obsidian}"
+                                Command="{Binding Settings.ApplyGlassThemeCommand}"
+                                Style="{StaticResource GlassThemeChoiceButtonStyle}"
+                                Margin="0,0,6,0" />
+                        <Button Content="{loc:Text Crystal}"
+                                Command="{Binding Settings.ApplyCrystalThemeCommand}"
+                                Style="{StaticResource CrystalThemeChoiceButtonStyle}" />
+                    </UniformGrid>
+                    <Expander Grid.Row="1" Grid.ColumnSpan="2" Margin="0,10,0,0"
+                              Header="{loc:Text CustomStyle}" FontSize="12" Padding="0,4"
+                              Foreground="{DynamicResource TextPrimaryBrush}">
+                        <StackPanel Margin="0,8,0,0">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="104" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="42" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock TextWrapping="Wrap" Text="{loc:Text DesktopBoxTransparency}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" />
+                                    <TextBlock TextWrapping="Wrap" Text="{loc:Text Range090}" FontSize="10" Foreground="{DynamicResource TextMutedBrush}" />
+                                </StackPanel>
+                                <Slider Grid.Column="1"
+                                        Margin="12,0,10,0"
+                                        Minimum="0"
+                                        Maximum="90"
+                                        SmallChange="1"
+                                        LargeChange="10"
+                                        IsMoveToPointEnabled="True"
+                                        IsSnapToTickEnabled="True"
+                                        TickFrequency="1"
+                                        Style="{StaticResource ThemeOpacitySliderStyle}"
+                                        VerticalAlignment="Center"
+                                        Value="{Binding Settings.ThemeTransparencyPercent, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                <StackPanel Grid.Column="2"
+                                            Orientation="Horizontal"
+                                            HorizontalAlignment="Right"
+                                            VerticalAlignment="Center">
+                                    <TextBox x:Name="ThemeTransparencyInput"
+                                             Width="30"
+                                             Height="24"
+                                             Padding="2,1"
+                                             MaxLength="3"
+                                             TextAlignment="Right"
+                                             VerticalContentAlignment="Center"
+                                             FontSize="11.5"
+                                             FontWeight="SemiBold"
+                                             KeyDown="OnThemeTransparencyInputKeyDown"
+                                             LostFocus="OnThemeTransparencyInputLostFocus"
+                                             Text="{Binding Settings.ThemeTransparencyPercent, Mode=TwoWay, UpdateSourceTrigger=LostFocus, StringFormat={}{0:0}, ValidatesOnExceptions=True}" />
+                                    <TextBlock Text="%"
+                                               Margin="2,0,0,0"
+                                               VerticalAlignment="Center"
+                                               FontSize="11.5"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                                </StackPanel>
+                                <Button Grid.Column="3" Style="{StaticResource ThemeOpacityResetButtonStyle}"
+                                        Command="{Binding Settings.ResetThemeFieldCommand}" CommandParameter="ThemeTransparencyPercent"
+                                        AutomationProperties.Name="{loc:Text ResetDesktopBoxTransparency}" />
+                            </Grid>
+                            <Grid Margin="0,9,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="104" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="42" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock TextWrapping="Wrap" Text="{loc:Text BoxBorderTransparency}"
+                                           VerticalAlignment="Center"
+                                           FontSize="11.5"
+                                           Foreground="{DynamicResource TextMutedBrush}" />
+                                <Slider Grid.Column="1"
+                                        Margin="12,0,10,0"
+                                        Minimum="0"
+                                        Maximum="100"
+                                        SmallChange="1"
+                                        LargeChange="10"
+                                        IsMoveToPointEnabled="True"
+                                        IsSnapToTickEnabled="True"
+                                        TickFrequency="1"
+                                        Style="{StaticResource ThemeOpacitySliderStyle}"
+                                        VerticalAlignment="Center"
+                                        AutomationProperties.Name="{loc:Text BoxBorderTransparency}"
+                                        Value="{Binding Settings.BoxBorderTransparencyPercent, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                <StackPanel Grid.Column="2"
+                                            Orientation="Horizontal"
+                                            HorizontalAlignment="Right"
+                                            VerticalAlignment="Center">
+                                    <TextBox x:Name="BoxBorderTransparencyInput"
+                                             Width="30"
+                                             Height="24"
+                                             Padding="2,1"
+                                             MaxLength="3"
+                                             TextAlignment="Right"
+                                             VerticalContentAlignment="Center"
+                                             FontSize="11.5"
+                                             FontWeight="SemiBold"
+                                             KeyDown="OnThemeTransparencyInputKeyDown"
+                                             LostFocus="OnThemeTransparencyInputLostFocus"
+                                             AutomationProperties.Name="{loc:Text BoxBorderTransparencyPercentage}"
+                                             Text="{Binding Settings.BoxBorderTransparencyPercent, Mode=TwoWay, UpdateSourceTrigger=LostFocus, StringFormat={}{0:0}, ValidatesOnExceptions=True}" />
+                                    <TextBlock Text="%"
+                                               Margin="2,0,0,0"
+                                               VerticalAlignment="Center"
+                                               FontSize="11.5"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                                </StackPanel>
+                                <Button Grid.Column="3" Style="{StaticResource ThemeOpacityResetButtonStyle}"
+                                        Command="{Binding Settings.ResetThemeFieldCommand}" CommandParameter="BoxBorderTransparencyPercent"
+                                        ToolTip="{loc:Text RestoreTheThemeDefaultFollowsDesktopBoxTransparency}"
+                                        AutomationProperties.Name="{loc:Text ResetBoxBorderTransparency}" />
+                            </Grid>
+                            <Grid Margin="0,9,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="104" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="42" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock TextWrapping="Wrap" Text="{loc:Text IconBackgroundTransparency}"
+                                           VerticalAlignment="Center"
+                                           FontSize="11.5"
+                                           Foreground="{DynamicResource TextMutedBrush}" />
+                                <Slider Grid.Column="1"
+                                        Margin="12,0,10,0"
+                                        Minimum="0"
+                                        Maximum="100"
+                                        SmallChange="1"
+                                        LargeChange="10"
+                                        IsMoveToPointEnabled="True"
+                                        IsSnapToTickEnabled="True"
+                                        TickFrequency="1"
+                                        Style="{StaticResource ThemeOpacitySliderStyle}"
+                                        VerticalAlignment="Center"
+                                        AutomationProperties.Name="{loc:Text IconBackgroundTransparency}"
+                                        Value="{Binding Settings.IconFrameTransparencyPercent, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                <StackPanel Grid.Column="2"
+                                            Orientation="Horizontal"
+                                            HorizontalAlignment="Right"
+                                            VerticalAlignment="Center">
+                                    <TextBox x:Name="IconFrameTransparencyInput"
+                                             Width="30"
+                                             Height="24"
+                                             Padding="2,1"
+                                             MaxLength="3"
+                                             TextAlignment="Right"
+                                             VerticalContentAlignment="Center"
+                                             FontSize="11.5"
+                                             FontWeight="SemiBold"
+                                             KeyDown="OnThemeTransparencyInputKeyDown"
+                                             LostFocus="OnThemeTransparencyInputLostFocus"
+                                             AutomationProperties.Name="{loc:Text IconBackgroundTransparencyPercentage}"
+                                             Text="{Binding Settings.IconFrameTransparencyPercent, Mode=TwoWay, UpdateSourceTrigger=LostFocus, StringFormat={}{0:0}, ValidatesOnExceptions=True}" />
+                                    <TextBlock Text="%"
+                                               Margin="2,0,0,0"
+                                               VerticalAlignment="Center"
+                                               FontSize="11.5"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                                </StackPanel>
+                                <Button Grid.Column="3" Style="{StaticResource ThemeOpacityResetButtonStyle}"
+                                        Command="{Binding Settings.ResetThemeFieldCommand}" CommandParameter="IconFrameTransparencyPercent"
+                                        ToolTip="{loc:Text RestoreTheThemeDefaultFollowsDesktopBoxTransparency}"
+                                        AutomationProperties.Name="{loc:Text ResetIconBackgroundTransparency}" />
+                            </Grid>
+                            <Grid Margin="0,9,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock TextWrapping="Wrap" Text="{loc:Text EditorFollowsTransparency}"
+                                               FontSize="11.5"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                                    <TextBlock TextWrapping="Wrap" Text="{loc:Text KeepTheEditorBackgroundInSyncWithDesktopBox}"
+                                               Margin="0,2,12,0"
+                                               FontSize="10.5"
+                                               Foreground="{DynamicResource TextMutedBrush}" />
+                                </StackPanel>
+                                <ToggleButton x:Name="EditorOpacityFollowToggle"
+                                              Grid.Column="1"
+                                              Margin="12,0,0,0"
+                                              VerticalAlignment="Center"
+                                              Style="{StaticResource SettingsToggleButtonStyle}"
+                                              IsChecked="{Binding Settings.EditorFollowsBoxOpacity, Mode=OneWay}"
+                                              Command="{Binding Settings.ToggleEditorOpacityFollowCommand}"
+                                              AutomationProperties.Name="{loc:Text EditorFollowsTransparency}" />
+                            </Grid>
+                            <views:ThemeCustomizationView Margin="0,10,0,0" DataContext="{Binding Settings}" />
+                        </StackPanel>
+                    </Expander>
+                    <DockPanel Grid.Row="2" Grid.ColumnSpan="2" Margin="0,10,0,0">
+                        <Button DockPanel.Dock="Right" Content="{loc:Text RestoreCurrentThemePreset}"
+                                Command="{Binding Settings.ResetThemePresetCommand}"
+                                Style="{StaticResource GhostButtonStyle}" Height="28" Padding="10,0"
+                                Foreground="{DynamicResource AccentBrush}"
+                                ToolTip="{loc:Text ResetTransparencyColorsCornersAndHoverStyleForThis}" />
+                        <TextBlock Text="{loc:Text EachThemeIsSavedSeparatelyRestoringAPresetResets}"
+                                   FontSize="10.5" TextWrapping="Wrap" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,10,0" />
+                    </DockPanel>
+                </Grid>
+                </Border>
+
+                <!-- Auto-Hide Settings Card -->
+                <Border Background="{DynamicResource PanelBrush}"
+                        BorderBrush="{DynamicResource BorderBrushSoft}"
+                        BorderThickness="1"
+                        CornerRadius="12"
+                        Padding="10"
+                        Margin="0,0,0,6">
+                        <StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock TextWrapping="Wrap" Text="{loc:Text AutoHide}"
+                                               FontSize="13"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                                    <TextBlock TextWrapping="Wrap" Text="{loc:Text HideBoxIconsAndTextAtTheTransparencyBelow}"
+                                               Margin="0,2,12,0"
+                                               FontSize="11.5"
+                                               Foreground="{DynamicResource TextMutedBrush}" />
+                                </StackPanel>
+                                <ToggleButton Grid.Column="1"
+                                              Margin="12,0,0,0"
+                                              VerticalAlignment="Center"
+                                              Style="{StaticResource SettingsToggleButtonStyle}"
+                                              IsChecked="{Binding Settings.AutoHideEnabled, Mode=OneWay}"
+                                              Command="{Binding Settings.ToggleAutoHideEnabledCommand}"
+                                              AutomationProperties.Name="{loc:Text AutoHide}" />
+                            </Grid>
+                            <Grid Margin="0,10,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="42" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock TextWrapping="Wrap" Text="{loc:Text HiddenTransparency}"
+                                           VerticalAlignment="Center"
+                                           FontSize="11.5"
+                                           Foreground="{DynamicResource TextMutedBrush}" />
+                                <Slider Grid.Column="1"
+                                        Margin="12,0,10,0"
+                                        Minimum="0"
+                                        Maximum="100"
+                                        SmallChange="5"
+                                        LargeChange="10"
+                                        IsMoveToPointEnabled="True"
+                                        Style="{StaticResource ThemeOpacitySliderStyle}"
+                                        VerticalAlignment="Center"
+                                        Value="{Binding Settings.AutoHideHiddenTransparencyPercent, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                <StackPanel Grid.Column="2"
+                                            Orientation="Horizontal"
+                                            HorizontalAlignment="Right"
+                                            VerticalAlignment="Center">
+                                    <TextBox x:Name="AutoHideTransparencyInput"
+                                             Width="30"
+                                             Height="24"
+                                             Padding="2,1"
+                                             MaxLength="3"
+                                             TextAlignment="Right"
+                                             VerticalContentAlignment="Center"
+                                             FontSize="11.5"
+                                             FontWeight="SemiBold"
+                                             KeyDown="OnThemeTransparencyInputKeyDown"
+                                             LostFocus="OnThemeTransparencyInputLostFocus"
+                                             Text="{Binding Settings.AutoHideHiddenTransparencyPercent, Mode=TwoWay, UpdateSourceTrigger=LostFocus, StringFormat={}{0:0}, ValidatesOnExceptions=True}" />
+                                    <TextBlock Text="%"
+                                               Margin="2,0,0,0"
+                                               VerticalAlignment="Center"
+                                               FontSize="11.5"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                                </StackPanel>
+                            </Grid>
+                            <StackPanel Margin="0,12,0,0">
+                                <TextBlock TextWrapping="Wrap" Text="{loc:Text AlsoFade}"
+                                           FontSize="11.5"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                                <UniformGrid Columns="3" Margin="0,8,0,0">
+                                    <CheckBox Content="{loc:Text Boxes}"
+                                              VerticalAlignment="Center"
+                                              Style="{StaticResource SettingsCheckBoxStyle}"
+                                              IsChecked="{Binding Settings.AutoHideFadeWholeBox, Mode=TwoWay}" />
+                                    <CheckBox Content="{loc:Text BoxTitle}"
+                                              VerticalAlignment="Center"
+                                              Style="{StaticResource SettingsCheckBoxStyle}"
+                                              IsChecked="{Binding Settings.AutoHideFadeTitle, Mode=TwoWay}" />
+                                    <CheckBox Content="{loc:Text BoxBorder}"
+                                              VerticalAlignment="Center"
+                                              Style="{StaticResource SettingsCheckBoxStyle}"
+                                              IsChecked="{Binding Settings.AutoHideFadeBorder, Mode=TwoWay}" />
+                                </UniformGrid>
+                            </StackPanel>
+                            <StackPanel Margin="0,10,0,0">
+                                <TextBlock TextWrapping="Wrap" Text="{loc:Text RevealOnHover}"
+                                           FontSize="11.5"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                                <Border Margin="0,4,0,0"
+                                        Padding="2"
+                                        Background="{DynamicResource PanelAltBrush}"
+                                        BorderBrush="{DynamicResource BorderBrushSoft}"
+                                        BorderThickness="1"
+                                        CornerRadius="10">
+                                    <UniformGrid Columns="2">
+                                        <Button Content="{loc:Text HoveredBoxOnly}"
+                                                Margin="0,0,4,0"
+                                                Style="{StaticResource AutoHideScopeHoveredButtonStyle}"
+                                                Command="{Binding Settings.ApplyAutoHideScopeHoveredOnlyCommand}" />
+                                        <Button Content="{loc:Text AllBoxes}"
+                                                Style="{StaticResource AutoHideScopeAllButtonStyle}"
+                                                Command="{Binding Settings.ApplyAutoHideScopeAllCommand}" />
+                                    </UniformGrid>
+                                </Border>
+                            </StackPanel>
+                        </StackPanel>
+                </Border>
+
+                <!-- Icon Name Settings Card -->
+                <Border Background="{DynamicResource PanelBrush}"
+                        BorderBrush="{DynamicResource BorderBrushSoft}"
+                        BorderThickness="1"
+                        CornerRadius="12"
+                        Padding="10"
+                        Margin="0,0,0,6">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock TextWrapping="Wrap" Text="{loc:Text IconTooltips}"
+                                   FontSize="13"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+                        <TextBlock Text="{loc:Text ShowFullPathsOrFileNamesWhenHoveringOver}"
+                                   Margin="0,2,12,0"
+                                   FontSize="11.5"
+                                   TextWrapping="Wrap"
+                                   Foreground="{DynamicResource TextMutedBrush}" />
+                    </StackPanel>
+                    <ToggleButton Grid.Column="1"
+                                  Margin="12,0,0,0"
+                                  VerticalAlignment="Center"
+                                  Style="{StaticResource SettingsToggleButtonStyle}"
+                                  IsChecked="{Binding Settings.IconToolTipCompact, Mode=OneWay}"
+                                  Command="{Binding Settings.ToggleIconToolTipCompactCommand}"
+                                  AutomationProperties.Name="{loc:Text ShowFileNamesOnly}" />
+                </Grid>
+                </Border>
+
+                <!-- Keyboard Shortcuts Card -->
+                <Border Background="{DynamicResource PanelBrush}"
+                    BorderBrush="{DynamicResource BorderBrushSoft}"
+                    BorderThickness="1"
+                    CornerRadius="12"
+                    Padding="10"
+                    Margin="0,0,0,6">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <TextBlock TextWrapping="Wrap" Text="{loc:Text QuickPanelShortcut}"
+                                   FontWeight="SemiBold"
+                                   FontSize="13"
+                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+                        <TextBlock TextWrapping="Wrap" Text="{loc:Text PressTheGlobalShortcutToSearchAndOpenWitchDrawer}"
+                                   Margin="0,2,0,0"
+                                   FontSize="11.5"
+                                   Foreground="{DynamicResource TextMutedBrush}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1"
+                                Margin="12,0,0,0"
+                                VerticalAlignment="Center"
+                                HorizontalAlignment="Right">
+                        <Button x:Name="QuickPanelHotKeyButton"
+                                 MinWidth="128"
+                                 Height="28"
+                                Padding="12,2"
+                                FontSize="12"
+                                FontWeight="Bold"
+                                Foreground="{DynamicResource AccentBrush}"
+                                Background="{DynamicResource AccentSoftBrush}"
+                                BorderBrush="{DynamicResource BorderBrushSoft}"
+                                ToolTip="{loc:Text ClickThenPressANewShortcutCombination}" />
+                        <TextBlock x:Name="QuickPanelHotKeyStatusText"
+                                   Margin="0,4,0,0"
+                                   MaxWidth="210"
+                                   TextAlignment="Right"
+                                   TextWrapping="Wrap"
+                                   FontSize="10.5"
+                                   Foreground="{DynamicResource TextMutedBrush}" />
+                    </StackPanel>
+                </Grid>
+                </Border>
+
+                <!-- Desktop Layout Card -->
+                <views:LayoutBackupCard x:Name="LayoutBackup" />
+
+                <!-- Update Check Card -->
+            <Border Background="{DynamicResource PanelBrush}"
+                    BorderBrush="{DynamicResource BorderBrushSoft}"
+                    BorderThickness="1"
+                    CornerRadius="12"
+                    Padding="10"
+                    Margin="0,0,0,6">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <TextBlock TextWrapping="Wrap" Text="{loc:Text CheckForUpdates}"
+                                   FontWeight="SemiBold"
+                                   FontSize="13"
+                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+                        <TextBlock Text="{Binding Updates.CurrentVersionText}"
+                                   Margin="0,2,0,0"
+                                   FontSize="11.5"
+                                   Foreground="{DynamicResource TextMutedBrush}" />
+                        <TextBlock Text="{Binding Updates.UpdateStatusText}"
+                                   Margin="0,2,0,0"
+                                   FontSize="11"
+                                   Foreground="{DynamicResource TextMutedBrush}"
+                                   Visibility="{Binding Updates.UpdateStatusText, Converter={StaticResource NonEmptyToVisibilityConverter}}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button Content="{loc:Text Cancel}"
+                                Command="{Binding Updates.CancelUpdateCommand}"
+                                Visibility="{Binding Updates.IsCheckingUpdate, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                Style="{StaticResource PrimaryButtonStyle}"
+                                Height="28" Padding="12,0" Margin="0,0,6,0" />
+                        <Button Content="{loc:Text CheckForUpdates}"
+                                Command="{Binding Updates.CheckForUpdateCommand}"
+                                Style="{StaticResource PrimaryButtonStyle}"
+                                Height="28"
+                                Padding="12,0"
+                                VerticalAlignment="Center" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- Data Storage Card -->
+            <Border Background="{DynamicResource PanelBrush}"
+                    BorderBrush="{DynamicResource BorderBrushSoft}"
+                    BorderThickness="1"
+                    CornerRadius="12"
+                    Padding="10"
+                    Margin="0,0,0,6">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <TextBlock TextWrapping="Wrap" Text="{loc:Text DataStorage}"
+                                   FontWeight="SemiBold"
+                                   FontSize="13"
+                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+                        <TextBlock Text="{Binding Maintenance.CurrentDataDirectory}"
+                                   Margin="0,2,0,0"
+                                   FontSize="11.5"
+                                   TextWrapping="Wrap"
+                                   Foreground="{DynamicResource TextMutedBrush}" />
+                        <TextBlock Text="{loc:Text CopyTheDatabaseAndBoxFilesToANew}"
+                                   Margin="0,2,0,0"
+                                   FontSize="10.5"
+                                   TextWrapping="Wrap"
+                                   Foreground="{DynamicResource TextMutedBrush}" />
+                    </StackPanel>
+                    <Button Grid.Column="1"
+                            Content="{loc:Text ChangeLocation}"
+                            x:Name="ChangeDataDirectoryButton"
+                            Margin="12,0,0,0"
+                            Height="28"
+                            Padding="12,0"
+                            VerticalAlignment="Center" />
+                </Grid>
+            </Border>
+
+            <!-- Startup Card -->
+                <Border Background="{DynamicResource PanelBrush}"
+                    BorderBrush="{DynamicResource BorderBrushSoft}"
+                    BorderThickness="1"
+                    CornerRadius="12"
+                    Padding="10"
+                    Margin="0,0,0,6">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <TextBlock TextWrapping="Wrap" Text="{loc:Text LaunchAtStartup}"
+                                   FontWeight="SemiBold"
+                                   FontSize="13"
+                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+                        <TextBlock TextWrapping="Wrap" Text="{loc:Text RunWitchDrawerWhenWindowsStarts}"
+                                   Margin="0,2,0,0"
+                                   FontSize="11.5"
+                                   Foreground="{DynamicResource TextMutedBrush}" />
+                    </StackPanel>
+                    <ToggleButton Grid.Column="1"
+                                  Margin="12,0,0,0"
+                                  VerticalAlignment="Center"
+                                  Style="{StaticResource SettingsToggleButtonStyle}"
+                                  IsChecked="{Binding Settings.LaunchOnStartup, Mode=OneWay}"
+                                  Command="{Binding Settings.ToggleLaunchOnStartupCommand}"
+                                  AutomationProperties.Name="{loc:Text LaunchAtStartup}" />
+                </Grid>
+                </Border>
+
+                <!-- Windows Desktop Icons Card -->
+                <Border Background="{DynamicResource PanelBrush}"
+                        BorderBrush="{DynamicResource BorderBrushSoft}"
+                        BorderThickness="1"
+                        CornerRadius="12"
+                        Padding="10"
+                        Margin="0,0,0,6">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock TextWrapping="Wrap" Text="{loc:Text HideDesktopIcons}"
+                                       FontWeight="SemiBold"
+                                       FontSize="13"
+                                       Foreground="{DynamicResource TextPrimaryBrush}" />
+                            <TextBlock Text="{loc:Text HideWindowsDesktopFilesFoldersShortcutsAndSystemIcons}"
+                                       Margin="0,2,12,0"
+                                       FontSize="11.5"
+                                       TextWrapping="Wrap"
+                                       Foreground="{DynamicResource TextMutedBrush}" />
+                        </StackPanel>
+                        <ToggleButton Grid.Column="1"
+                                      Margin="12,0,0,0"
+                                      VerticalAlignment="Center"
+                                      Style="{StaticResource SettingsToggleButtonStyle}"
+                                      IsChecked="{Binding Settings.AreDesktopIconsHidden, Mode=OneWay}"
+                                      Command="{Binding Settings.ToggleDesktopIconsCommand}"
+                                      AutomationProperties.Name="{loc:Text HideDesktopIcons}" />
+                    </Grid>
+                </Border>
+
+                <!-- Desktop Double-click Card -->
+                <Border Background="{DynamicResource PanelBrush}"
+                        BorderBrush="{DynamicResource BorderBrushSoft}"
+                        BorderThickness="1"
+                        CornerRadius="12"
+                        Padding="10"
+                        Margin="0,0,0,6">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock TextWrapping="Wrap" Text="{loc:Text DoubleClickDesktopToToggleIcons}"
+                                       FontWeight="SemiBold"
+                                       FontSize="13"
+                                       Foreground="{DynamicResource TextPrimaryBrush}" />
+                            <TextBlock Text="{loc:Text DoubleClickAnEmptyDesktopAreaToHideOr}"
+                                       Margin="0,2,12,0"
+                                       FontSize="11.5"
+                                       TextWrapping="Wrap"
+                                       Foreground="{DynamicResource TextMutedBrush}" />
+                        </StackPanel>
+                        <ToggleButton Grid.Column="1"
+                                      Margin="12,0,0,0"
+                                      VerticalAlignment="Center"
+                                      Style="{StaticResource SettingsToggleButtonStyle}"
+                                      IsChecked="{Binding Settings.IsDesktopDoubleClickEnabled, Mode=OneWay}"
+                                      Command="{Binding Settings.ToggleDesktopDoubleClickCommand}"
+                                      AutomationProperties.Name="{loc:Text DoubleClickDesktopToToggleIcons}" />
+                    </Grid>
+                </Border>
+
+                <!-- Custom Widget Rules Card -->
+                <Border Background="{DynamicResource PanelBrush}"
+                    BorderBrush="{DynamicResource BorderBrushSoft}"
+                    BorderThickness="1"
+                    CornerRadius="12"
+                    Padding="10">
+                <StackPanel>
+                    <TextBlock TextWrapping="Wrap" Text="{loc:Text DesktopWidgets}"
+                               FontWeight="SemiBold"
+                               FontSize="13"
+                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                    <TextBlock Text="{loc:Text WitchDrawerKeepsYourDesktopSimpleWithFileIconsAnd}"
+                               Margin="0,2,0,0"
+                               FontSize="11.5"
+                               LineHeight="15"
+                               TextWrapping="Wrap"
+                               Foreground="{DynamicResource TextMutedBrush}" />
+                </StackPanel>
+                </Border>
+            </StackPanel>
+            </ScrollViewer>
+    </Grid>
+</UserControl>

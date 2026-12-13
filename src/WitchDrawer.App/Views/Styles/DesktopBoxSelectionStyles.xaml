@@ -63,11 +63,10 @@
     </Style>
 
     <Style x:Key="DesktopIconListItemStyle" TargetType="{x:Type ListBoxItem}">
-        <Setter Property="Canvas.Left" Value="{Binding GridLeft}" />
-        <Setter Property="Canvas.Top" Value="{Binding GridTop}" />
-        <Setter Property="Width" Value="{Binding DataContext.LayoutSettings.ItemSlotWidth, RelativeSource={RelativeSource AncestorType={x:Type ListBox}}}" />
-        <Setter Property="Height" Value="{Binding DataContext.LayoutSettings.ItemSlotHeight, RelativeSource={RelativeSource AncestorType={x:Type ListBox}}}" />
-        <Setter Property="Padding" Value="{Binding DataContext.LayoutSettings.ItemPadding, RelativeSource={RelativeSource AncestorType={x:Type ListBox}}}" />
+        <!-- VirtualizingCanvas arranges from IVirtualizingCanvasItem directly. -->
+        <Setter Property="Width" Value="{DynamicResource Grid.ItemSlotWidth}" />
+        <Setter Property="Height" Value="{DynamicResource Grid.ItemSlotHeight}" />
+        <Setter Property="Padding" Value="{DynamicResource Grid.ItemPadding}" />
         <Setter Property="Margin" Value="0" />
         <Setter Property="FocusVisualStyle" Value="{x:Null}" />
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -75,29 +74,20 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="{x:Type ListBoxItem}">
-                    <Grid Margin="{Binding DataContext.LayoutSettings.ItemMargin, RelativeSource={RelativeSource AncestorType={x:Type ListBox}}}">
+                    <Grid Margin="{DynamicResource Grid.ItemMargin}">
                         <Border x:Name="Root"
                                 Background="Transparent"
                                 BorderBrush="Transparent"
                                 BorderThickness="1.2"
-                                Padding="{TemplateBinding Padding}">
-                            <Border.Style>
-                                <Style TargetType="Border">
-                                    <Setter Property="CornerRadius" Value="{Binding DataContext.LayoutSettings.ItemCornerRadius, RelativeSource={RelativeSource AncestorType={x:Type ListBox}}}" />
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding DataContext.IsPixelStyle, RelativeSource={RelativeSource AncestorType={x:Type ListBox}}}" Value="True">
-                                            <Setter Property="CornerRadius" Value="{Binding PixelItemRadius, Source={x:Static infrastructure:AppThemeManager.DesktopCorners}, Mode=OneWay}" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </Border.Style>
+                                Padding="{TemplateBinding Padding}"
+                                CornerRadius="{DynamicResource Grid.ItemCornerRadius}">
                             <ContentPresenter x:Name="ItemContent" />
                         </Border>
                         <Border x:Name="SelectionOutline"
                                 Background="Transparent"
                                 BorderBrush="Transparent"
                                 BorderThickness="1.2"
-                                CornerRadius="{Binding CornerRadius, ElementName=Root}"
+                                CornerRadius="{DynamicResource Grid.ItemCornerRadius}"
                                 IsHitTestVisible="False"
                                 SnapsToDevicePixels="False">
                             <Border.RenderTransform>
@@ -106,28 +96,17 @@
                         </Border>
                     </Grid>
                     <ControlTemplate.Triggers>
-                        <MultiDataTrigger>
-                            <MultiDataTrigger.Conditions>
-                                <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource Self}}" Value="True" />
-                                <Condition Binding="{Binding DataContext.Type, RelativeSource={RelativeSource AncestorType={x:Type ListBox}}}" Value="Normal" />
-                                <Condition Binding="{Binding DataContext.IsPixelStyle, RelativeSource={RelativeSource AncestorType={x:Type ListBox}}}" Value="False" />
-                            </MultiDataTrigger.Conditions>
+                        <Trigger Property="infrastructure:DesktopIconMetrics.IsPixelStyle" Value="True">
+                            <Setter TargetName="Root" Property="CornerRadius" Value="{Binding PixelItemRadius, Source={x:Static infrastructure:AppThemeManager.DesktopCorners}, Mode=OneWay}" />
+                            <Setter TargetName="SelectionOutline" Property="CornerRadius" Value="{Binding PixelItemRadius, Source={x:Static infrastructure:AppThemeManager.DesktopCorners}, Mode=OneWay}" />
+                        </Trigger>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="IsMouseOver" Value="True" />
+                                <Condition Property="infrastructure:DesktopIconMetrics.CanHover" Value="True" />
+                            </MultiTrigger.Conditions>
                             <Setter TargetName="Root" Property="Background" Value="{DynamicResource ItemHoverBrush}" />
-                        </MultiDataTrigger>
-                        <MultiDataTrigger>
-                            <MultiDataTrigger.Conditions>
-                                <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource Self}}" Value="True" />
-                                <Condition Binding="{Binding DataContext.Type, RelativeSource={RelativeSource AncestorType={x:Type ListBox}}}" Value="Mapping" />
-                            </MultiDataTrigger.Conditions>
-                            <Setter TargetName="Root" Property="Background" Value="{DynamicResource ItemHoverBrush}" />
-                        </MultiDataTrigger>
-                        <MultiDataTrigger>
-                            <MultiDataTrigger.Conditions>
-                                <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource Self}}" Value="True" />
-                                <Condition Binding="{Binding DataContext.IsPixelStyle, RelativeSource={RelativeSource AncestorType={x:Type ListBox}}}" Value="True" />
-                            </MultiDataTrigger.Conditions>
-                            <Setter TargetName="Root" Property="Background" Value="{DynamicResource ItemHoverBrush}" />
-                        </MultiDataTrigger>
+                        </MultiTrigger>
                         <Trigger Property="IsSelected" Value="True">
                             <Setter TargetName="Root" Property="Background" Value="{DynamicResource ItemSelectedBrush}" />
                             <Setter TargetName="SelectionOutline" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />

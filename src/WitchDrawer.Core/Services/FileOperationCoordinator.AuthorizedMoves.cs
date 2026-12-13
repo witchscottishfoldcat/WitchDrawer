@@ -4,12 +4,12 @@ using WitchDrawer.Core.Models;
 
 namespace WitchDrawer.Core.Services;
 
-public sealed partial class DrawerService
+internal sealed partial class FileOperationCoordinator
 {
     // Called with the file gate held. Windows can cancel a batch after moving a prefix.
     // Reconcile every intent even if PerformOperations failed or cancellation was requested.
-    private async Task<Exception?> CompleteAuthorizedMovesAsync(
-        IReadOnlyList<PendingFileOperation> operations, List<DrawerItem>? imported,
+    internal async Task<Exception?> CompleteAuthorizedMovesAsync(
+        IReadOnlyList<PendingFileOperation> operations, Action<PendingFileOperation> onCommitted,
         CancellationToken cancellationToken)
     {
         Exception? failure = null;
@@ -27,9 +27,15 @@ public sealed partial class DrawerService
                     throw new IOException(Strings.Get("MovePathsChanged"));
 
                 if (operation.Kind == PendingFileOperationKind.Import)
-                    ValidateImportSource(source);
-                PathSafety.EnsureChildPath(_paths.BoxesDirectory,
-                    operation.Kind == PendingFileOperationKind.Import ? target : source);
+                    _storage.ValidateImportSource(source);
+                if (operation.ResultItem is { } destination)
+                    _storage.ValidateItem(destination.BoxId, target);
+                else
+                {
+                    var item = await itemsRepo.GetItemAsync(operation.ItemId, cancellationToken)
+                        ?? throw new IOException(Strings.Get("MovePathsChanged"));
+                    _storage.ValidateItem(item.BoxId, source);
+                }
                 SafeFileOps.ValidateAuthorizedMove(source, target, operation.IsDirectory, cancellationToken);
                 moves.Add(new FileMoveRequest(source, target));
             }
@@ -52,8 +58,7 @@ public sealed partial class DrawerService
                         || attributes.HasFlag(FileAttributes.ReparsePoint))
                         throw new IOException(Strings.Get("MovePathsChanged"));
                     await CompleteJournaledOperationAsync(operation);
-                    if (operation.ResultItem is not null)
-                        imported!.Add(operation.ResultItem);
+                    onCommitted(operation);
                 }
                 else
                 {

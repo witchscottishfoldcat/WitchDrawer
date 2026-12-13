@@ -188,7 +188,7 @@ public sealed partial class DesktopBoxViewModel
                 candidate => candidate.Id,
                 candidate => (candidate.GridColumn, candidate.GridRow));
 
-        await _drawerService.UpdateItemGridPositionsAsync(positions);
+        await _drawerService.UpdateItemGridPositionsAsync(positions, expectedBoxId: BoxId);
         foreach (var candidate in reordered)
         {
             var position = positions[candidate.Id];

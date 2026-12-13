@@ -17,6 +17,9 @@ internal sealed class UiThreadStallMonitor : IDisposable
     private readonly DispatcherTimer _timer;
     private readonly Stopwatch _stopwatch = Stopwatch.StartNew();
     private TimeSpan _lastTick;
+    private DispatcherTimer? _inputProbe;
+    private TimeSpan _lastInputTick;
+    private TimeSpan _longestInputGap;
     private int _stallCount;
     private double _worstStallMs;
 
@@ -34,6 +37,28 @@ internal sealed class UiThreadStallMonitor : IDisposable
         };
         _timer.Tick += OnTick;
         _timer.Start();
+    }
+
+    // Keep the original background-priority measurement for comparisons.
+    // Separately measure the longest gap at input priority once the UI is available.
+    public void BeginInteractivePhase()
+    {
+        if (_inputProbe is not null) return;
+        _lastInputTick = _stopwatch.Elapsed;
+        _inputProbe = new DispatcherTimer(DispatcherPriority.Input)
+        {
+            Interval = TimeSpan.FromMilliseconds(16)
+        };
+        _inputProbe.Tick += OnInputTick;
+        _inputProbe.Start();
+    }
+
+    private void OnInputTick(object? sender, EventArgs e)
+    {
+        var now = _stopwatch.Elapsed;
+        var gap = now - _lastInputTick;
+        if (gap > _longestInputGap) _longestInputGap = gap;
+        _lastInputTick = now;
     }
 
     private void OnTick(object? sender, EventArgs e)
@@ -55,6 +80,14 @@ internal sealed class UiThreadStallMonitor : IDisposable
     {
         _timer.Stop();
         _timer.Tick -= OnTick;
+        OnTick(null, EventArgs.Empty);
+        if (_inputProbe is not null)
+        {
+            _inputProbe.Stop();
+            _inputProbe.Tick -= OnInputTick;
+            OnInputTick(null, EventArgs.Empty);
+            _logger.Info($"[startup] Longest input-priority gap after shell initialization: {_longestInputGap.TotalMilliseconds:F0} ms");
+        }
         if (_stallCount > 0)
         {
             _logger.Info(

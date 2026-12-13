@@ -38,9 +38,7 @@ public sealed class AboutPageSupportLinkTests
         Assert.Equal("{loc:Text IncludeYourIDWhenSponsoringToBeAddedTo}", (string?)acknowledgementNote.Attribute("Text"));
         Assert.Equal("False", (string?)aboutScrollViewer.Attribute("CanContentScroll"));
         Assert.Equal("VerticalOnly", (string?)aboutScrollViewer.Attribute("PanningMode"));
-        Assert.Contains(
-            aboutScrollViewer.Descendants(PresentationNamespace + "Style"),
-            style => ((string?)style.Attribute("BasedOn"))?.Contains("DrawerScrollBarStyle") == true);
+        Assert.Equal("{StaticResource DrawerScrollViewerStyle}", (string?)aboutScrollViewer.Attribute("Style"));
     }
 
     [Fact]

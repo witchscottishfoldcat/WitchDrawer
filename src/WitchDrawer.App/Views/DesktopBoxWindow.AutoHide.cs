@@ -27,11 +27,7 @@ public partial class DesktopBoxWindow
     /// </summary>
     internal void ApplyAutoHideState(AutoHideSettings settings)
     {
-        _autoHideEnabled = settings.IsEnabled;
-        _autoHideHiddenContentOpacity = Math.Clamp(settings.ContentOpacity, 0, 1);
-        _autoHideFadeWholeBox = settings.FadeWholeBox;
-        _autoHideFadeTitle = settings.FadeTitle;
-        _autoHideFadeBorder = settings.FadeBorder;
+        _autoHide = settings;
         SetAutoHideReveal(_autoHideRevealed);
     }
 
@@ -48,12 +44,13 @@ public partial class DesktopBoxWindow
         }
 
         _autoHideRevealed = revealed;
-        var hiddenBoxOpacity = _autoHideFadeWholeBox ? _autoHideHiddenContentOpacity : 1;
-        var hiddenTitleOpacity = _autoHideFadeTitle ? _autoHideHiddenContentOpacity : 1;
-        var hiddenBorderOpacity = _autoHideFadeBorder ? _autoHideHiddenContentOpacity : 1;
+        var contentOpacity = Math.Clamp(_autoHide.ContentOpacity, 0, 1);
+        var hiddenBoxOpacity = _autoHide.FadeWholeBox ? contentOpacity : 1;
+        var hiddenTitleOpacity = _autoHide.FadeTitle ? contentOpacity : 1;
+        var hiddenBorderOpacity = _autoHide.FadeBorder ? contentOpacity : 1;
         ViewModel.SetAutoHideReveal(
             revealed,
-            _autoHideHiddenContentOpacity,
+            contentOpacity,
             hiddenBoxOpacity,
             hiddenTitleOpacity,
             hiddenBorderOpacity);

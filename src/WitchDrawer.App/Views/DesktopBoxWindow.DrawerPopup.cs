@@ -15,10 +15,17 @@ public partial class DesktopBoxWindow
     {
         ViewModel.SyncDrawerSecondaryFromItems();
         PrepareDrawerSecondaryPopupForOpen();
-        if (sender is UIElement centerTarget)
-        {
-            ConfigureDrawerSecondaryPopupPlacement(centerTarget);
-        }
+        var occupiedBounds = Application.Current.Windows
+            .OfType<DesktopBoxWindow>()
+            .Where(window => window != this && window.IsVisible)
+            .Select(window => window.GetVisibleBoundsPixels())
+            .ToArray();
+        ConfigureDrawerSecondaryPopupPlacement(
+            DrawerSecondaryPopup,
+            WindowBorder,
+            new Size(ViewModel.DrawerSecondaryPanelWidth, ViewModel.DrawerSecondaryPanelHeight),
+            occupiedBounds,
+            GetWorkAreaPixels());
 
         DrawerSecondaryPopup.IsOpen = true;
         ClearItemSelection();
@@ -35,46 +42,34 @@ public partial class DesktopBoxWindow
         DrawerPopupAnimation.ResetScale(scale);
     }
 
-    private void ConfigureDrawerSecondaryPopupPlacement(UIElement centerTarget)
+    internal static void ConfigureDrawerSecondaryPopupPlacement(
+        Popup popup,
+        FrameworkElement anchor,
+        Size popupSizeDip,
+        IReadOnlyCollection<Rect> occupiedBounds,
+        Rect workArea)
     {
-        var popupSize = new Size(
-            ViewModel.DrawerSecondaryPanelWidth,
-            ViewModel.DrawerSecondaryPanelHeight);
-        var anchor = GetVisibleBounds();
-        var occupiedBounds = Application.Current.Windows
-            .OfType<DesktopBoxWindow>()
-            .Where(window => window != this && window.IsVisible)
-            .Select(window => window.GetVisibleBounds())
-            .ToArray();
-        var placement = DrawerPopupPlacementSelector.Select(
-            anchor,
-            popupSize,
+        var screenOrigin = anchor.PointToScreen(new Point());
+        var anchorBounds = new Rect(screenOrigin,
+            anchor.PointToScreen(new Point(anchor.RenderSize.Width, anchor.RenderSize.Height)));
+        var dpi = VisualTreeHelper.GetDpi(anchor);
+        var popupSizePixels = new Size(
+            Math.Ceiling(popupSizeDip.Width * dpi.DpiScaleX),
+            Math.Ceiling(popupSizeDip.Height * dpi.DpiScaleY));
+        var bounds = DrawerPopupPlacementSelector.SelectBounds(
+            anchorBounds,
+            popupSizePixels,
             occupiedBounds,
-            DrawerPopupGap,
-            DrawerPopupCollisionPadding,
-            SystemParameters.WorkArea);
+            Math.Ceiling(DrawerPopupGap * dpi.DpiScaleX),
+            Math.Ceiling(DrawerPopupCollisionPadding * dpi.DpiScaleX),
+            workArea);
 
-        DrawerSecondaryPopup.HorizontalOffset = 0;
-        DrawerSecondaryPopup.VerticalOffset = 0;
-        if (placement == DrawerPopupPlacement.Center)
-        {
-            DrawerSecondaryPopup.PlacementTarget = centerTarget;
-            DrawerSecondaryPopup.Placement = PlacementMode.Center;
-            return;
-        }
-
-        // Keep the collision-aware side selected above. Relative Popup placement
-        // can be flipped by WPF near a screen edge, potentially putting it back on
-        // top of a neighboring box.
-        var target = DrawerPopupPlacementSelector.GetCandidateBounds(
-            placement,
-            anchor,
-            popupSize,
-            DrawerPopupGap);
-        DrawerSecondaryPopup.PlacementTarget = null;
-        DrawerSecondaryPopup.Placement = PlacementMode.Absolute;
-        DrawerSecondaryPopup.HorizontalOffset = target.Left;
-        DrawerSecondaryPopup.VerticalOffset = target.Top;
+        // WPF adds a custom placement in device pixels to the target's screen origin.
+        // Supply one position so WPF keeps the side that cleared the collision checks.
+        popup.PlacementTarget = anchor;
+        popup.Placement = PlacementMode.Custom;
+        var offset = bounds.IsEmpty ? new Point() : (Point)(bounds.Location - screenOrigin);
+        popup.CustomPopupPlacementCallback = (_, _, _) => [new CustomPopupPlacement(offset, PopupPrimaryAxis.None)];
     }
 
     private void OnDrawerSecondaryPopupOpened(object? sender, EventArgs e)

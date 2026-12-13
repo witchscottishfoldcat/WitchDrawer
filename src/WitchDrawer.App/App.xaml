@@ -238,13 +238,6 @@
                     <ControlTemplate TargetType="{x:Type ScrollBar}">
                         <Grid Width="{TemplateBinding Width}"
                               Background="Transparent">
-                            <Border x:Name="TrackRail"
-                                    Width="6"
-                                    Margin="0,5"
-                                    HorizontalAlignment="Center"
-                                    Background="{DynamicResource BorderBrushSoft}"
-                                    CornerRadius="3"
-                                    Opacity="0.52" />
                             <Track x:Name="PART_Track"
                                    Margin="0,5"
                                    IsDirectionReversed="True"
@@ -260,24 +253,21 @@
                                            Focusable="False">
                                         <Thumb.Template>
                                             <ControlTemplate TargetType="{x:Type Thumb}">
-                                                <Grid Width="12">
-                                                    <Border x:Name="ThumbSurface"
-                                                            Width="6"
+                                                <Grid Background="Transparent">
+                                                    <Border x:Name="ThumbSurface" CornerRadius="3"
                                                             HorizontalAlignment="Center"
-                                                            Background="{DynamicResource AccentBrush}"
-                                                            CornerRadius="3"
-                                                            Opacity="0.62" />
+                                                            Width="{Binding Path=(controls:OverlayScrollBar.ThumbWidth), RelativeSource={RelativeSource AncestorType=ScrollBar}}"
+                                                            Background="{DynamicResource TextPrimaryBrush}"
+                                                            Opacity="0.36" />
                                                 </Grid>
                                                 <ControlTemplate.Triggers>
-                                                    <Trigger Property="IsMouseOver" Value="True">
-                                                        <Setter TargetName="ThumbSurface" Property="Width" Value="8" />
-                                                        <Setter TargetName="ThumbSurface" Property="CornerRadius" Value="4" />
-                                                        <Setter TargetName="ThumbSurface" Property="Opacity" Value="0.86" />
-                                                    </Trigger>
+                                                    <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ScrollBar}}" Value="True">
+                                                        <Setter TargetName="ThumbSurface" Property="Width" Value="6" />
+                                                        <Setter TargetName="ThumbSurface" Property="Opacity" Value="0.54" />
+                                                    </DataTrigger>
                                                     <Trigger Property="IsDragging" Value="True">
-                                                        <Setter TargetName="ThumbSurface" Property="Width" Value="8" />
-                                                        <Setter TargetName="ThumbSurface" Property="CornerRadius" Value="4" />
-                                                        <Setter TargetName="ThumbSurface" Property="Opacity" Value="1" />
+                                                        <Setter TargetName="ThumbSurface" Property="Width" Value="6" />
+                                                        <Setter TargetName="ThumbSurface" Property="Opacity" Value="0.7" />
                                                     </Trigger>
                                                 </ControlTemplate.Triggers>
                                             </ControlTemplate>
@@ -291,11 +281,32 @@
                                 </Track.IncreaseRepeatButton>
                             </Track>
                         </Grid>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="TrackRail" Property="Opacity" Value="0.72" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Keep the vertical hit area in the page gutter, outside the content.
+             The presenter stays the same width even when overflow changes. -->
+        <Style x:Key="DrawerScrollViewerStyle" TargetType="ScrollViewer">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ScrollViewer">
+                        <Grid Background="{TemplateBinding Background}">
+                            <Border Margin="0,0,12,0" Padding="{TemplateBinding Padding}">
+                                <ScrollContentPresenter x:Name="PART_ScrollContentPresenter"
+                                                        ContentSource="Content"
+                                                        CanContentScroll="{TemplateBinding CanContentScroll}" />
+                            </Border>
+                            <controls:OverlayScrollBar x:Name="PART_VerticalScrollBar"
+                                Style="{StaticResource DrawerScrollBarStyle}"
+                                HorizontalAlignment="Right" Orientation="Vertical"
+                                Maximum="{TemplateBinding ScrollableHeight}"
+                                ViewportSize="{TemplateBinding ViewportHeight}"
+                                Value="{Binding VerticalOffset, RelativeSource={RelativeSource TemplatedParent}, Mode=OneWay}"
+                                Visibility="{TemplateBinding ComputedVerticalScrollBarVisibility}" />
+                        </Grid>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
@@ -411,13 +422,11 @@
                     <ControlTemplate TargetType="ListBox">
                         <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
                                 BorderThickness="{TemplateBinding BorderThickness}">
-                            <controls:SmoothScrollViewer Focusable="False" Background="Transparent" Padding="{TemplateBinding Padding}"
+                            <controls:SmoothScrollViewer Style="{StaticResource DrawerScrollViewerStyle}"
+                                Focusable="False" Background="Transparent" Padding="{TemplateBinding Padding}"
                                 CanContentScroll="{TemplateBinding ScrollViewer.CanContentScroll}"
                                 HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}"
                                 VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}">
-                                <controls:SmoothScrollViewer.Resources>
-                                    <Style TargetType="ScrollBar" BasedOn="{StaticResource DrawerScrollBarStyle}" />
-                                </controls:SmoothScrollViewer.Resources>
                                 <ItemsPresenter />
                             </controls:SmoothScrollViewer>
                         </Border>

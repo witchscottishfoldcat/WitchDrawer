@@ -23,27 +23,21 @@ public partial class DesktopBoxWindow : Window
     private const string InternalDrawerItemDragFormat = "WitchDrawer.DesktopBoxItem";
     private const double DrawerPopupGap = 8;
     private const double DrawerPopupCollisionPadding = 4;
-    private const int HoverExpandDelayMs = 120;
-    private const int HoverRollUpDelayMs = 300;
 
     private static readonly HashSet<Guid> CompletedInternalDragIds = [];
     private static readonly HashSet<Guid> CompletedInternalItemIds = [];
     private bool _forceClose;
-    private Point? _dragStartPoint;
-    private DrawerItemViewModel? _dragStartItem;
+    private readonly BoxSelectionController _selection = new();
     private readonly DragOperationGate _itemDragGate = new();
     private readonly DrawerItemContextMenuCoordinator _itemContextMenu;
     private readonly DrawerPopupAnimation _drawerPopupAnimation;
-    private DrawerItemViewModel? _keyboardDeleteTarget;
     private Func<Guid, Task>? _positionChangedCallback;
     private bool _isMappingViewTransitioning;
     private Point? _mappingViewTransitionVisibleOriginPixels;
     private bool _isRollTransitioning;
-    private bool _isHoverExpandedFromRollUp;
+    private readonly HoverRollUpController _hover;
     private bool _restoreRolledUpAfterTransition;
     private bool _isSurfaceDragging;
-    private CancellationTokenSource? _hoverExpandCts;
-    private CancellationTokenSource? _hoverRollUpCts;
     private bool _restoreAfterMinimizeQueued;
     private bool _desktopOwnershipRestoreQueued;
     private bool _desktopIsForeground;
@@ -56,17 +50,11 @@ public partial class DesktopBoxWindow : Window
     private NativePoint _drawerResizeStartCursor;
     private double _mappingListResizeStartWidth;
     private NativePoint _mappingListResizeStartCursor;
-    private double _todoResizeStartWidth;
-    private double _todoResizeStartHeight;
-    private NativePoint _todoResizeStartCursor;
     private bool _suppressDrawerItemClick;
     private bool _isBoxOpacityRefreshQueued;
     private bool _isVisibleBoundsClampingEnabled;
-    private bool _autoHideEnabled;
-    private double _autoHideHiddenContentOpacity = 1;
-    private bool _autoHideFadeWholeBox;
-    private bool _autoHideFadeTitle;
-    private bool _autoHideFadeBorder;
+    private AutoHideSettings _autoHide = AutoHideSettings.Defaults;
+    private bool _autoHideEnabled => _autoHide.IsEnabled;
     private bool _autoHideRevealed;
 
     internal sealed class DesktopBoxDragPayload(Guid dragId, Guid itemId, Guid sourceBoxId)
@@ -99,8 +87,10 @@ public partial class DesktopBoxWindow : Window
     public DesktopBoxWindow(DesktopBoxViewModel viewModel)
     {
         _itemContextMenu = new DrawerItemContextMenuCoordinator(viewModel, ownerVisible: () => IsVisible);
+        _hover = CreateHoverController(viewModel);
         DataContext = viewModel;
         InitializeComponent();
+        ApplyThemeAppearance();
         viewModel.FileMoveFailed += ShowFileMoveNotice;
         _drawerPopupAnimation = new DrawerPopupAnimation(DrawerSecondaryPopupRoot, DrawerSecondaryPopupScale);
         SourceInitialized += OnSourceInitialized;
@@ -201,7 +191,6 @@ public partial class DesktopBoxWindow : Window
         }
         _source = HwndSource.FromHwnd(handle);
         _source?.AddHook(WindowMessageHook);
-        QueueSendToBottom();
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -209,17 +198,8 @@ public partial class DesktopBoxWindow : Window
         UpdateIconDisplayMetrics(VisualTreeHelper.GetDpi(this));
         ResetDragVisualState();
         ClearPendingIconDrag();
-        ApplyThemeAppearance();
-        WindowMotion.PopIn(this, 0.97, 140);
-        if (ViewModel.IsTodoBox)
-        {
-            TodoTitleTextBox.Focus();
-        }
-        else
-        {
-            ActiveItemsList.Focus();
-        }
-        QueueSendToBottom();
+        // The manager restores Z order after Show. NOACTIVATE desktop windows
+        // must leave focus with the current app until the user starts editing.
     }
 
     private void OnCloseClick(object sender, RoutedEventArgs e)

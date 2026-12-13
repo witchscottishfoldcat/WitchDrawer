@@ -123,6 +123,77 @@ public sealed class AuthorizedMoveTests : IDisposable
         Assert.True(File.Exists(source));
     }
 
+    [Fact]
+    public async Task CancellationReportedAfterShellRestoreStillPublishesCommittedChange()
+    {
+        await _service.InitializeAsync();
+        var box = (await _service.GetBoxesAsync()).Single(b => b.Type == BoxType.Normal);
+        var source = CreateFile("protected");
+        var item = await _service.ImportPathAsync(box.Id, source);
+        Deny(new DirectoryInfo(Path.GetDirectoryName(source)!), FileSystemRights.CreateFiles);
+        _mover.Run = moves =>
+        {
+            RestorePermissions();
+            var move = Assert.Single(moves);
+            File.Move(move.SourcePath, move.TargetPath);
+            throw new OperationCanceledException();
+        };
+
+        var changes = new List<BoxContentChangedEventArgs>();
+        _service.Changes.ContentChanged += (_, e) => changes.Add(e);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _service.DeleteItemAsync(item.Id));
+        Assert.True(File.Exists(source));
+        Assert.Null(await _repository.GetItemAsync(item.Id));
+        Assert.Empty(await _repository.GetPendingFileOperationsAsync());
+        Assert.Equal(box.Id, Assert.Single(Assert.Single(changes).BoxIds));
+    }
+
+    [Fact]
+    public async Task DeleteBoxCancellationPublishesOnceForAlreadyRestoredItems()
+    {
+        await _service.InitializeAsync();
+        var box = (await _service.GetBoxesAsync()).Single(b => b.Type == BoxType.Normal);
+        var first = CreateFile("writable");
+        var second = CreateFile("protected");
+        await _service.ImportPathAsync(box.Id, first, 0, 0);
+        await _service.ImportPathAsync(box.Id, second, 1, 0);
+        Deny(new DirectoryInfo(Path.GetDirectoryName(second)!), FileSystemRights.CreateFiles);
+        _mover.Run = _ => throw new OperationCanceledException();
+        var notifications = 0;
+        _service.Changes.ContentChanged += (_, e) => { if (e.BoxIds.Contains(box.Id)) notifications++; };
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _service.DeleteBoxAsync(box.Id));
+        Assert.True(File.Exists(first));
+        Assert.Single(await _service.GetItemsAsync(box.Id));
+        Assert.Equal(1, notifications);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StaleStorageCannotRedirectWritesOrConsumeSources(bool useSiblingBox)
+    {
+        await _service.InitializeAsync();
+        var box = (await _service.GetBoxesAsync()).Single(b => b.Type == BoxType.Normal);
+        var other = await _service.CreateBoxAsync("other", BoxType.Normal);
+        var redirected = useSiblingBox ? other.StoragePath! : Path.Combine(_root.FullName, "legacy-storage");
+        Directory.Delete(box.StoragePath!);
+        await _repository.UpdateBoxStoragePathAsync(box.Id, redirected);
+        await _service.InitializeAsync();
+
+        var source = CreateFile("original");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _service.ImportPathAsync(box.Id, source));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _service.CopyPathToBoxAsync(box.Id, source));
+        Assert.True(File.Exists(source));
+        Assert.False(File.Exists(Path.Combine(redirected, "file.txt")));
+        if (!useSiblingBox) Assert.False(Directory.Exists(redirected));
+
+        var item = await _service.ImportPathAsync(other.Id, source);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _service.MoveItemToBoxAsync(item.Id, box.Id));
+        Assert.True(File.Exists(item.StoredPath));
+        Assert.Empty(await _repository.GetPendingFileOperationsAsync());
+        Assert.Empty(await _service.GetItemsAsync(box.Id));
+    }
+
     private string CreateFile(string folder)
     {
         var path = Path.Combine(_root.CreateSubdirectory(folder).FullName, "file.txt");

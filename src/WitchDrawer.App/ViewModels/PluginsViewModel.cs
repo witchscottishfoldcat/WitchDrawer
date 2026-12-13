@@ -2,70 +2,26 @@ using System.Collections.ObjectModel;
 using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using Microsoft.Win32;
+using WitchDrawer.App.Infrastructure;
 using WitchDrawer.App.Plugins;
 using WitchDrawer.Core.Localization;
 using WitchDrawer.Core.Logging;
 using WitchDrawer.Core.Plugins;
-using WitchDrawer.Native.Shell;
 
 namespace WitchDrawer.App.ViewModels;
-
-public sealed class PluginRowViewModel
-{
-    public PluginManifest Manifest { get; }
-    public InstalledPlugin? Installed { get; }
-    public PluginCatalogEntry? CatalogEntry { get; }
-    public string Name => Manifest.Name;
-    public string Description => Manifest.Description;
-    public string Details => $"{Manifest.Author} · {Manifest.Version}";
-    public string Capabilities => FormatCapabilities(Manifest);
-    internal static string FormatCapabilities(PluginManifest manifest) => manifest.Permissions.Length == 0 ? Strings.Get("PluginNoCapabilities")
-        : string.Join(" · ", manifest.Permissions.Select(p => Strings.Get(p switch
-        {
-            "network" => "PluginNetwork", "system-metrics" => "PluginMetrics", _ => "PluginFiles"
-        })));
-    public string State { get; }
-    public IAsyncRelayCommand InstallCommand { get; }
-    public IAsyncRelayCommand EnableCommand { get; }
-    public IAsyncRelayCommand DisableCommand { get; }
-    public IAsyncRelayCommand UninstallCommand { get; }
-    public IRelayCommand SettingsCommand { get; }
-    public IRelayCommand SourceCommand { get; }
-    public IRelayCommand ScreenshotCommand { get; }
-
-    internal PluginRowViewModel(PluginCatalogEntry? catalog, InstalledPlugin? installed, PluginsViewModel owner,
-        PluginService service, PluginRuntime runtime)
-    {
-        CatalogEntry = catalog;
-        Installed = installed;
-        Manifest = installed?.Manifest ?? catalog!.Plugin;
-        var update = catalog is not null && installed is not null && PluginValidation.ParseVersion(catalog.Plugin.Version) > PluginValidation.ParseVersion(installed.Manifest.Version);
-        var running = runtime.IsRunning(Manifest.Id);
-        State = runtime.GetError(Manifest.Id) ?? (!service.IsCompatible(Manifest) ? Strings.Get("PluginIncompatible")
-            : running ? Strings.Get("PluginRunning") : installed is null ? Strings.Get("PluginNotInstalled")
-            : update ? Strings.Format("PluginUpdateAvailable", catalog!.Plugin.Version) : Strings.Get("PluginDisabled"));
-        InstallCommand = new AsyncRelayCommand(() => owner.InstallAsync(catalog!),
-            () => !owner.IsBusy && catalog is not null && service.IsCompatible(catalog.Plugin) && (installed is null || update) && !running && installed?.Enabled != true);
-        EnableCommand = new AsyncRelayCommand(() => owner.RunAsync(() => runtime.EnableAsync(Manifest.Id)),
-            () => !owner.IsBusy && installed is not null && !running && service.IsCompatible(Manifest));
-        DisableCommand = new AsyncRelayCommand(() => owner.RunAsync(() => runtime.DisableAsync(Manifest.Id)),
-            () => !owner.IsBusy && installed is not null && (running || installed.Enabled));
-        UninstallCommand = new AsyncRelayCommand(() => owner.UninstallAsync(Manifest.Id), () => !owner.IsBusy && installed is not null);
-        SettingsCommand = new RelayCommand(() => runtime.ShowSettings(Manifest.Id, Application.Current.MainWindow), () => !owner.IsBusy && running);
-        SourceCommand = new RelayCommand(() => owner.OpenUrl(Manifest.RepositoryUrl));
-        ScreenshotCommand = new RelayCommand(() => owner.OpenUrl(catalog!.ScreenshotUrl!), () => catalog?.ScreenshotUrl is not null);
-    }
-}
 
 public sealed class PluginsViewModel : ObservableObject, IDisposable
 {
     private readonly PluginService _service;
     private readonly PluginRuntime _runtime;
     private readonly IAppLogger _logger;
+    private readonly IDialogService _dialogs;
+    private readonly Func<string, Task> _openLink;
     private PluginCatalog _catalog = new();
     private bool _isBusy;
     private bool _loaded;
+    private int _reloadVersion;
+    private long? _lastRefresh;
     private string _status = "";
     public ObservableCollection<PluginRowViewModel> Items { get; } = [];
     public IAsyncRelayCommand RefreshCommand { get; }
@@ -76,10 +32,13 @@ public sealed class PluginsViewModel : ObservableObject, IDisposable
     public string Status { get => _status; private set => SetProperty(ref _status, value); }
     public bool IsEmpty => Items.Count == 0;
 
-    internal PluginsViewModel(PluginService service, PluginRuntime runtime, IAppLogger logger)
+    internal PluginsViewModel(PluginService service, PluginRuntime runtime, IAppLogger logger,
+        IDialogService dialogs, Func<string, Task> openLink)
     {
+        _dialogs = dialogs;
+        _openLink = openLink;
         _service = service; _runtime = runtime; _logger = logger;
-        RefreshCommand = new AsyncRelayCommand(RefreshAsync, () => !IsBusy);
+        RefreshCommand = new AsyncRelayCommand(() => RefreshAsync(), () => !IsBusy);
         ImportCommand = new AsyncRelayCommand(ImportAsync, () => !IsBusy);
         SubmitCommand = new RelayCommand(() => OpenUrl(PluginService.SubmissionUrl));
         GuideCommand = new RelayCommand(() => OpenUrl("https://github.com/witchscottishfoldcat/WitchDrawer.Plugins"));
@@ -96,27 +55,39 @@ public sealed class PluginsViewModel : ObservableObject, IDisposable
         if (Application.Current is { } app)
             app.Dispatcher.BeginInvoke(OnRuntimeChanged);
     }
-    public void Dispose() { _runtime.Changed -= OnRuntimeChanged; Strings.LanguageChanged -= OnLanguageChanged; }
+    public void Dispose() { ++_reloadVersion; _runtime.Changed -= OnRuntimeChanged; Strings.LanguageChanged -= OnLanguageChanged; }
 
-    public async Task LoadAsync()
+    public Task LoadAsync()
     {
-        if (_loaded) return;
-        _loaded = true;
-        await RunAsync(async () =>
+        // LazyPageHost retains the page. Recheck only on a later visit, never on a timer.
+        if (_lastRefresh is long last && Environment.TickCount64 - last < 60_000) return Task.CompletedTask;
+        return RefreshAsync();
+    }
+    internal Task RefreshAsync(PluginManifest? checkFor = null) => RunAsync(async () =>
+    {
+        if (!_loaded)
         {
             await _runtime.EnsureInitializedAsync();
             await _service.CleanupUnusedAsync();
-            var result = await _service.RefreshCatalogAsync();
-            _catalog = result.Catalog;
-            Status = Strings.Get(result.Offline ? "PluginOfflineCatalog" : "PluginCatalogUpdated");
-        });
-    }
-    private Task RefreshAsync() => RunAsync(async () =>
-    {
+            _loaded = true;
+        }
+        if (checkFor is not null) Status = Strings.Get("CheckingForUpdates");
         var result = await _service.RefreshCatalogAsync();
         _catalog = result.Catalog;
-        Status = Strings.Get(result.Offline ? "PluginOfflineCatalog" : "PluginCatalogUpdated");
+        _lastRefresh = result.Offline ? null : Environment.TickCount64;
+        Status = result.Offline ? Strings.Get("PluginOfflineCatalog")
+            : checkFor is null ? Strings.Get("PluginCatalogUpdated") : UpdateStatus(checkFor);
     });
+
+    private string UpdateStatus(PluginManifest installed)
+    {
+        var latest = _catalog.Plugins.Find(entry => entry.Plugin.Id == installed.Id)?.Plugin;
+        if (latest is null) return Strings.Format("PluginMissingFromCatalog", installed.Name);
+        if (!PluginRowViewModel.IsNewer(latest, installed))
+            return Strings.Format("PluginNoNewerVersion", installed.Name, installed.Version);
+        return Strings.Format(_service.IsCompatible(latest) ? "PluginNewVersionFound" : "PluginNewVersionIncompatible",
+            installed.Name, latest.Version);
+    }
 
     internal async Task RunAsync(Func<Task> operation)
     {
@@ -142,10 +113,28 @@ public sealed class PluginsViewModel : ObservableObject, IDisposable
 
     private async Task ReloadAsync()
     {
-        var installed = await _service.GetInstalledAsync();
-        Items.Clear();
-        foreach (var id in _catalog.Plugins.Select(p => p.Plugin.Id).Concat(installed.Select(p => p.Manifest.Id)).Distinct().Order())
-            Items.Add(new PluginRowViewModel(_catalog.Plugins.Find(p => p.Plugin.Id == id), installed.FirstOrDefault(p => p.Manifest.Id == id), this, _service, _runtime));
+        var version = ++_reloadVersion;
+        var installed = (await _service.GetInstalledAsync()).ToDictionary(plugin => plugin.Manifest.Id);
+        if (version != _reloadVersion) return;
+        var catalog = _catalog.Plugins.ToDictionary(entry => entry.Plugin.Id);
+        for (var index = Items.Count - 1; index >= 0; --index)
+        {
+            var id = Items[index].Manifest.Id;
+            if (!catalog.ContainsKey(id) && !installed.ContainsKey(id)) Items.RemoveAt(index);
+        }
+
+        // Both lists use a stable ordinal order, so surviving entries keep their controls and keyboard focus.
+        var position = 0;
+        foreach (var id in catalog.Keys.Union(installed.Keys).Order(StringComparer.Ordinal))
+        {
+            var entry = catalog.GetValueOrDefault(id);
+            var plugin = installed.GetValueOrDefault(id);
+            if (position == Items.Count || Items[position].Manifest.Id != id)
+                Items.Insert(position, new PluginRowViewModel(entry, plugin, this, _service, _runtime));
+            else if (!Items[position].TryReuse(entry, plugin, _runtime))
+                Items[position] = new PluginRowViewModel(entry, plugin, this, _service, _runtime);
+            position++;
+        }
         OnPropertyChanged(nameof(IsEmpty));
         NotifyCommands();
     }
@@ -155,37 +144,49 @@ public sealed class PluginsViewModel : ObservableObject, IDisposable
         RefreshCommand.NotifyCanExecuteChanged(); ImportCommand.NotifyCanExecuteChanged();
         foreach (var row in Items)
         {
-            row.InstallCommand.NotifyCanExecuteChanged(); row.EnableCommand.NotifyCanExecuteChanged();
-            row.DisableCommand.NotifyCanExecuteChanged(); row.UninstallCommand.NotifyCanExecuteChanged(); row.SettingsCommand.NotifyCanExecuteChanged();
+            row.InstallCommand.NotifyCanExecuteChanged(); row.ToggleEnabledCommand.NotifyCanExecuteChanged();
+            row.CheckForUpdatesCommand.NotifyCanExecuteChanged();
+            row.ResetSizeCommand.NotifyCanExecuteChanged();
+            row.UninstallCommand.NotifyCanExecuteChanged(); row.SettingsCommand.NotifyCanExecuteChanged();
         }
     }
 
-    internal Task InstallAsync(PluginCatalogEntry entry) => RunAsync(async () =>
+    internal Task InstallAsync(PluginCatalogEntry entry, InstalledPlugin? installed, bool disableFirst) => RunAsync(async () =>
     {
-        if (!ConfirmTrust(entry.Plugin)) { Status = Strings.Get("PluginCancelled"); return; }
-        await _service.InstallFromCatalogAsync(entry);
+        if (!ConfirmTrust(entry.Plugin, disableFirst)) { Status = Strings.Get("PluginCancelled"); return; }
+        var id = entry.Plugin.Id;
+        var restoreOnFailure = disableFirst && _runtime.IsRunning(id);
+        if (disableFirst) await _runtime.DisableAsync(id);
+        try { await _service.InstallFromCatalogAsync(entry); }
+        catch when (restoreOnFailure)
+        {
+            // Only restart the previously trusted generation, never an unconfirmed replacement.
+            var previous = (await _service.GetInstalledAsync()).FirstOrDefault(p => p.Manifest.Id == id);
+            if (previous is not null && previous.Generation == installed?.Generation)
+                await _runtime.EnableAsync(id);
+            throw;
+        }
         Status = Strings.Get("PluginInstalledDisabled");
     });
 
     private Task ImportAsync() => RunAsync(async () =>
     {
-        var dialog = new OpenFileDialog { Filter = "WitchDrawer plugin (*.zip)|*.zip", CheckFileExists = true };
-        if (dialog.ShowDialog(Application.Current.MainWindow) != true) { Status = Strings.Get("PluginCancelled"); return; }
-        var preview = await _service.PreviewPackageAsync(dialog.FileName);
+        var package = _dialogs.SelectPluginPackage();
+        if (package is null) { Status = Strings.Get("PluginCancelled"); return; }
+        var preview = await _service.PreviewPackageAsync(package);
         if (!ConfirmTrust(preview.Manifest)) { Status = Strings.Get("PluginCancelled"); return; }
-        await _service.InstallLocalAsync(dialog.FileName, preview.Sha256);
+        await _service.InstallLocalAsync(package, preview.Sha256);
         Status = Strings.Get("PluginInstalledDisabled");
     });
 
-    private static bool ConfirmTrust(PluginManifest manifest) => MessageBox.Show(Application.Current.MainWindow,
-        Strings.Format("PluginTrustMessage", manifest.Name, manifest.Author, manifest.RepositoryUrl,
+    private bool ConfirmTrust(PluginManifest manifest, bool disableFirst = false) => _dialogs.Confirm(
+        Strings.Format("PluginTrustMessage", $"{manifest.Name} v{manifest.Version}", manifest.Author, manifest.RepositoryUrl,
             PluginRowViewModel.FormatCapabilities(manifest)),
-        Strings.Get("PluginCenter"), MessageBoxButton.OKCancel, MessageBoxImage.Information) == MessageBoxResult.OK;
+        Strings.Get(disableFirst ? "PluginDisableAndUpdate" : "PluginCenter"));
 
     internal Task UninstallAsync(string id) => RunAsync(async () =>
     {
-        if (MessageBox.Show(Application.Current.MainWindow, Strings.Get("PluginConfirmUninstall"), Strings.Get("PluginCenter"),
-                MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) { Status = Strings.Get("PluginCancelled"); return; }
+        if (!_dialogs.Confirm(Strings.Get("PluginConfirmUninstall"), Strings.Get("PluginCenter"))) { Status = Strings.Get("PluginCancelled"); return; }
         await _runtime.DisableAsync(id);
         await _service.UninstallAsync(id);
         Status = Strings.Get("PluginUninstalled");
@@ -193,7 +194,7 @@ public sealed class PluginsViewModel : ObservableObject, IDisposable
 
     internal async void OpenUrl(string url)
     {
-        try { await ExternalLinkLauncher.OpenAsync(url); }
+        try { await _openLink(url); }
         catch (Exception exception) { _logger.Error(exception, "Failed to open plugin link."); Status = Strings.Format("PluginOperationFailed", exception.Message); }
     }
 }

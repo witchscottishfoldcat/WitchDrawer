@@ -16,6 +16,10 @@ public partial class QuickPanelWindow : Window
     {
         DataContext = viewModel;
         InitializeComponent();
+        IsVisibleChanged += (_, _) =>
+        {
+            if (!IsVisible) ViewModel.OnHidden();
+        };
         Loaded += OnLoaded;
         DpiChanged += OnDpiChanged;
         AppThemeManager.ThemeChanged += OnThemeChanged;
@@ -126,16 +130,17 @@ public partial class QuickPanelWindow : Window
 
         if (e.Key == Key.Enter)
         {
+            e.Handled = true;
+            var search = ViewModel.PendingSearch;
+            await search;
+            if (!IsVisible || !IsActive || search != ViewModel.PendingSearch) return;
             var item = QuickItems.SelectedItem as DrawerItemViewModel;
             if (item is null && QuickItems.Items.Count > 0)
             {
                 item = QuickItems.Items[0] as DrawerItemViewModel;
             }
             if (item is not null)
-            {
-                e.Handled = true;
                 await OpenAndHideOnSuccessAsync(item);
-            }
             return;
         }
 

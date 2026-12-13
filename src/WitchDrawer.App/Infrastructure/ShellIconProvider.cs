@@ -40,7 +40,9 @@ internal sealed class ShellIconCache
 {
     private readonly object _sync = new();
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Queue<Entry> _completedEntries = new();
+    private readonly LinkedList<Entry> _completedEntries = new();
+    private readonly long _maxCachedBytes;
+    private long _cachedBytes;
     private readonly SemaphoreSlim _loadGate;
     private readonly Func<string, bool, int, ImageSource?> _extractIcon;
     private readonly int _maxCachedEntries;
@@ -48,8 +50,12 @@ internal sealed class ShellIconCache
     internal ShellIconCache(
         Func<string, bool, int, ImageSource?> extractIcon,
         int maxConcurrentLoads = 4,
-        int maxCachedEntries = 512)
+        int maxCachedEntries = 512,
+        long maxCachedBytes = 16 * 1024 * 1024)
     {
+        ArgumentOutOfRangeException.ThrowIfNegative(maxCachedEntries);
+        ArgumentOutOfRangeException.ThrowIfNegative(maxCachedBytes);
+        _maxCachedBytes = maxCachedBytes;
         _extractIcon = extractIcon;
         _loadGate = new SemaphoreSlim(maxConcurrentLoads, maxConcurrentLoads);
         _maxCachedEntries = maxCachedEntries;
@@ -81,6 +87,13 @@ internal sealed class ShellIconCache
                 _entries.Add(cacheKey, entry);
             }
 
+            if (entry.CachedNode is { } hit)
+            {
+                _completedEntries.Remove(hit);
+                _completedEntries.AddLast(hit);
+                // Cached entries are published under this lock after extraction.
+                return entry.Icon;
+            }
             entry.Consumers++;
         }
 
@@ -136,11 +149,20 @@ internal sealed class ShellIconCache
                 }
                 else
                 {
-                    _completedEntries.Enqueue(entry);
-                    while (_completedEntries.Count > _maxCachedEntries)
+                    // Count decoded pixels, not compressed file size. The same number
+                    // of 256px icons needs 64 times the space of 32px icons.
+                    entry.Bytes = icon is BitmapSource bitmap
+                        ? (long)bitmap.PixelWidth * bitmap.PixelHeight * Math.Max(4, (bitmap.Format.BitsPerPixel + 7) / 8)
+                        : (long)entry.Size * entry.Size * 4;
+                    if (entry.Bytes <= _maxCachedBytes && _maxCachedEntries > 0)
                     {
-                        RemoveEntry(_completedEntries.Dequeue());
+                        entry.Icon = icon;
+                        entry.CachedNode = _completedEntries.AddLast(entry);
+                        _cachedBytes += entry.Bytes;
+                        while (_completedEntries.Count > _maxCachedEntries || _cachedBytes > _maxCachedBytes)
+                            RemoveEntry(_completedEntries.First!.Value);
                     }
+                    else RemoveEntry(entry);
                 }
 
                 entry.Completion.TrySetResult(icon);
@@ -174,6 +196,12 @@ internal sealed class ShellIconCache
         if (_entries.TryGetValue(entry.Key, out var current) && ReferenceEquals(current, entry))
         {
             _entries.Remove(entry.Key);
+            if (entry.CachedNode is { } node)
+            {
+                _completedEntries.Remove(node);
+                _cachedBytes -= entry.Bytes;
+                entry.CachedNode = null;
+            }
         }
     }
 
@@ -183,6 +211,9 @@ internal sealed class ShellIconCache
         internal string FullPath { get; } = fullPath;
         internal bool IsDirectory { get; } = isDirectory;
         internal int Size { get; } = size;
+        internal LinkedListNode<Entry>? CachedNode { get; set; }
+        internal ImageSource? Icon { get; set; }
+        internal long Bytes { get; set; }
         internal int Consumers { get; set; }
         internal bool Started { get; set; }
         internal CancellationTokenSource QueuedCancellation { get; } = new();

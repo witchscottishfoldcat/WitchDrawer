@@ -20,6 +20,13 @@ public sealed class QuickPanelViewModel : LocalizedObservableObject, IBoxContent
     private readonly BoxVisualStyleStore _boxVisualStyleStore;
     private readonly Func<Task<IReadOnlyList<DrawerItem>>>? _loadItemsOverride;
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
+    private const int PageSize = 300;
+    private int _total;
+    private bool IsPaged => _total > PageSize && _loadItemsOverride is null;
+    private CancellationTokenSource? _searchCancellation;
+    internal Task PendingSearch { get; private set; } = Task.CompletedTask;
+    private bool _hidden;
+    private BoxRefreshRequest? _hiddenChanges;
     private int _openingItem;
     private bool _hasLoaded;
     private bool _firstLoadInProgress;
@@ -65,8 +72,33 @@ public sealed class QuickPanelViewModel : LocalizedObservableObject, IBoxContent
         {
             if (SetProperty(ref _searchText, value))
             {
-                ApplyFilter();
+                _searchCancellation?.Cancel();
+                if (IsPaged)
+                {
+                    Items.Clear();
+                    PendingSearch = SearchPageAsync();
+                }
+                else ApplyFilter();
             }
+        }
+    }
+
+    private async Task SearchPageAsync()
+    {
+        using var cancellation = new CancellationTokenSource();
+        _searchCancellation = cancellation;
+        var token = cancellation.Token;
+        try
+        {
+            await Task.Delay(32, token);
+            await _refreshGate.WaitAsync(token);
+            try { await LoadCoreAsync(token); }
+            finally { _refreshGate.Release(); }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        finally
+        {
+            if (_searchCancellation == cancellation) _searchCancellation = null;
         }
     }
 
@@ -77,7 +109,7 @@ public sealed class QuickPanelViewModel : LocalizedObservableObject, IBoxContent
     }
 
     protected override void OnLanguageChanged() => StatusText = _hasLoaded
-        ? Strings.Format("Items3", Items.Count, _allItems.Count)
+        ? Strings.Format("Items3", Items.Count, _total)
         : Strings.Get("QuickPanel");
 
     public void UpdateIconDisplayMetrics(double dpiScaleX, double dpiScaleY)
@@ -92,12 +124,18 @@ public sealed class QuickPanelViewModel : LocalizedObservableObject, IBoxContent
     }
 
     /// <summary>
-    /// 首次打开快捷面板时的完整加载入口；之后依赖增量刷新，重复打开不再全量扫描。
+    /// 首次打开查询首屏。隐藏期间合并通知，重复打开时仅在有变更时刷新。
     /// 同时到达的加载请求经 _refreshGate 串行合并：后到的请求看到已加载后直接返回。
     /// 尚未开始首次加载时无需记录变更；加载期间的变更会触发一次补读。
     /// </summary>
     public async Task EnsureLoadedAsync()
     {
+        _hidden = false;
+        if (_hiddenChanges is { } changes)
+        {
+            _hiddenChanges = null;
+            await RefreshContentAsync(changes);
+        }
         if (_hasLoaded)
         {
             return;
@@ -117,7 +155,7 @@ public sealed class QuickPanelViewModel : LocalizedObservableObject, IBoxContent
         }
     }
 
-    /// <summary>显式全量重载（会执行完整扫描）；启动阶段不应再调用。</summary>
+    /// <summary>重新查询当前页，保持结果数上限。</summary>
     public async Task LoadAsync()
     {
         await _refreshGate.WaitAsync();
@@ -132,14 +170,28 @@ public sealed class QuickPanelViewModel : LocalizedObservableObject, IBoxContent
     }
 
     /// <summary>
-    /// 运行期间的全量刷新：仅在已完成首次加载后执行；
+    /// 运行期间仅在首次加载后刷新当前页。
     /// 未初始化时跳过，避免快捷面板从未打开却提前全量扫描。
     /// </summary>
     public async Task RefreshContentAsync(BoxRefreshRequest request)
     {
-        if (request.PresentationOnly) await RefreshPresentationAsync(request);
-        else if (request.BoxIds is null) await RefreshAllAsync();
-        else await RefreshBoxesAsync(request.BoxIds);
+        if (_hidden && _hasLoaded)
+        {
+            _hiddenChanges = _hiddenChanges?.Merge(request) ?? request;
+            return;
+        }
+        if (request.PresentationOnly && !IsPaged) await RefreshPresentationAsync(request);
+        else await RefreshAllAsync();
+    }
+
+    internal void OnHidden()
+    {
+        _hidden = true;
+        if (_searchCancellation is not null)
+        {
+            _hiddenChanges = BoxRefreshRequest.All;
+            _searchCancellation.Cancel();
+        }
     }
 
     private async Task RefreshPresentationAsync(BoxRefreshRequest request)
@@ -215,22 +267,39 @@ public sealed class QuickPanelViewModel : LocalizedObservableObject, IBoxContent
         }
     }
 
-    private async Task<bool> LoadCoreAsync()
+    private async Task<bool> LoadCoreAsync(CancellationToken token = default)
     {
         try
         {
-            var boxes = await _drawerService.GetBoxesAsync();
+            var boxes = await _drawerService.GetBoxesAsync(token);
             var boxesById = boxes.ToDictionary(box => box.Id);
             var boxStyles = await Task.WhenAll(
                 boxes.Select(async box =>
-                    (box.Id, Style: await _boxVisualStyleStore.LoadAsync(box))));
+                    (box.Id, Style: await _boxVisualStyleStore.LoadAsync(box, token))));
             var stylesByBoxId = boxStyles.ToDictionary(entry => entry.Id, entry => entry.Style);
-            var items = await (_loadItemsOverride?.Invoke() ?? _drawerService.GetAllItemsAsync());
+            while (true)
+            {
+                var query = SearchText.Trim();
+                IReadOnlyList<DrawerItem> items;
+                int total;
+                if (_loadItemsOverride is not null)
+                {
+                    items = await _loadItemsOverride();
+                    total = items.Count;
+                }
+                else
+                    (total, items) = await _drawerService.GetQuickPageAsync(query, PageSize, token);
 
-            _allItems = CreateItemViewModels(items, boxesById, stylesByBoxId);
+                token.ThrowIfCancellationRequested();
+                if (total > PageSize && query != SearchText.Trim()) continue;
+                _total = total;
+                _allItems = CreateItemViewModels(items, boxesById, stylesByBoxId);
+                break;
+            }
             ApplyFilter();
             return true;
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
         catch (Exception exception)
         {
             _logger.Error(exception, "Failed to load quick panel.");
@@ -239,71 +308,7 @@ public sealed class QuickPanelViewModel : LocalizedObservableObject, IBoxContent
         }
     }
 
-    public Task RefreshBoxAsync(Guid boxId) => RefreshBoxesAsync([boxId]);
-
-    private async Task RefreshBoxesAsync(IReadOnlyList<Guid> boxIds)
-    {
-        if (!_hasLoaded)
-        {
-            _refreshPendingDuringFirstLoad |= _firstLoadInProgress;
-            return;
-        }
-
-        await _refreshGate.WaitAsync();
-        try
-        {
-            var boxes = await _drawerService.GetBoxesAsync();
-            var affected = boxIds.ToHashSet();
-            var existingById = new Dictionary<Guid, DrawerItemViewModel>();
-            var itemsById = new Dictionary<Guid, DrawerItemViewModel>();
-            foreach (var item in _allItems)
-            {
-                if (affected.Contains(item.Model.BoxId))
-                    existingById[item.Id] = item;
-                else
-                    itemsById[item.Id] = item;
-            }
-
-            var presentations = new Dictionary<Guid, (string Name, bool Pixelated, int IconPixelSize)>();
-            foreach (var box in boxes.Where(candidate => affected.Contains(candidate.Id)))
-            {
-                var visualStyle = await _boxVisualStyleStore.LoadAsync(box);
-                var pixelated = visualStyle == BoxVisualStyle.Pixel;
-                presentations.Add(box.Id, (box.Name, pixelated, GetIconPixelSize(pixelated)));
-            }
-
-            // Use one database snapshot for the affected boxes. A row read from the
-            // destination also supersedes any stale copy retained from another box.
-            foreach (var item in await _drawerService.GetItemsForBoxesAsync(presentations.Keys))
-            {
-                var (name, pixelated, iconPixelSize) = presentations[item.BoxId];
-                if (existingById.TryGetValue(item.Id, out var existing) && existing.Model == item)
-                {
-                    existing.UpdateBoxPresentation(name, pixelated, iconPixelSize);
-                    itemsById[item.Id] = existing;
-                }
-                else itemsById[item.Id] = new DrawerItemViewModel(item, name, pixelated, iconPixelSize, _logger);
-            }
-
-            var boxOrder = boxes
-                .Select((candidate, index) => (candidate.Id, Index: index))
-                .ToDictionary(entry => entry.Id, entry => entry.Index);
-            _allItems = itemsById.Values
-                .OrderBy(item => boxOrder.GetValueOrDefault(item.Model.BoxId, int.MaxValue))
-                .ThenBy(item => item.Model.SortOrder)
-                .ToList();
-            ApplyFilter();
-        }
-        catch (Exception exception)
-        {
-            _logger.Error(exception, "Failed to refresh quick panel boxes.");
-            StatusText = exception.Message;
-        }
-        finally
-        {
-            _refreshGate.Release();
-        }
-    }
+    public Task RefreshBoxAsync(Guid boxId) => RefreshContentAsync(new([boxId]));
 
     private int GetIconPixelSize(bool isPixelated)
     {
@@ -355,8 +360,8 @@ public sealed class QuickPanelViewModel : LocalizedObservableObject, IBoxContent
                 || item.PathLabel.Contains(query, StringComparison.OrdinalIgnoreCase)
                 || item.BoxName.Contains(query, StringComparison.OrdinalIgnoreCase));
 
-        Items.ReplaceAll(filtered.Take(300));
-        StatusText = Strings.Format("Items3", Items.Count, _allItems.Count);
+        Items.ReplaceAll(filtered.Take(PageSize));
+        StatusText = Strings.Format("Items3", Items.Count, _total);
     }
 
     private List<DrawerItemViewModel> CreateItemViewModels(
@@ -364,6 +369,7 @@ public sealed class QuickPanelViewModel : LocalizedObservableObject, IBoxContent
         IReadOnlyDictionary<Guid, Box> boxesById,
         IReadOnlyDictionary<Guid, BoxVisualStyle> stylesByBoxId)
     {
+        var existing = _allItems.ToDictionary(item => item.Id);
         return items
             .Select(item =>
             {
@@ -372,6 +378,11 @@ public sealed class QuickPanelViewModel : LocalizedObservableObject, IBoxContent
                     item.BoxId,
                     out var visualStyle)
                     && visualStyle == BoxVisualStyle.Pixel;
+                if (existing.TryGetValue(item.Id, out var current) && current.Model == item)
+                {
+                    current.UpdateBoxPresentation(box?.Name ?? string.Empty, isPixelated, GetIconPixelSize(isPixelated));
+                    return current;
+                }
                 return new DrawerItemViewModel(
                     item,
                     box?.Name ?? string.Empty,

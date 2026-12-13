@@ -2,13 +2,15 @@ using System.Windows.Threading;
 
 namespace WitchDrawer.App.Infrastructure;
 
-/// <summary>Coalesces event bursts on the UI dispatcher; never schedules a timer.</summary>
+/// <summary>Coalesces event bursts on the UI dispatcher; a burst may schedule one trailing repair, with no idle polling.</summary>
 internal sealed class DesktopLayerUpdateQueue(
-    Dispatcher dispatcher, Action update, Action<Exception> onError) : IDisposable
+    Dispatcher dispatcher, Action update, Action<Exception> onError, int minimumIntervalMs = 0) : IDisposable
 {
     private int _queued;
     private int _disposed;
     private bool _updating;
+    private long _nextUpdate;
+    private DispatcherTimer? _deferred;
 
     public void Request()
     {
@@ -21,7 +23,7 @@ internal sealed class DesktopLayerUpdateQueue(
 
         try
         {
-            _ = dispatcher.BeginInvoke(DispatcherPriority.Render, Drain);
+            _ = dispatcher.BeginInvoke(DispatcherPriority.Background, Drain);
         }
         catch (InvalidOperationException exception)
         {
@@ -35,6 +37,14 @@ internal sealed class DesktopLayerUpdateQueue(
 
     private void Drain()
     {
+        // Keep at most one trailing repair for an event burst. No idle polling.
+        var remaining = _nextUpdate - Environment.TickCount64;
+        if (minimumIntervalMs > 0 && remaining > 0 && Volatile.Read(ref _disposed) == 0)
+        {
+            _deferred = new DispatcherTimer(TimeSpan.FromMilliseconds(remaining),
+                DispatcherPriority.Background, OnDeferred, dispatcher);
+            return;
+        }
         Volatile.Write(ref _queued, 0);
         if (Volatile.Read(ref _disposed) != 0)
         {
@@ -52,9 +62,21 @@ internal sealed class DesktopLayerUpdateQueue(
         }
         finally
         {
+            _nextUpdate = Environment.TickCount64 + minimumIntervalMs;
             _updating = false;
         }
     }
 
-    public void Dispose() => Interlocked.Exchange(ref _disposed, 1);
+    private void OnDeferred(object? sender, EventArgs e)
+    {
+        _deferred?.Stop();
+        _deferred = null;
+        Drain();
+    }
+
+    public void Dispose()
+    {
+        Interlocked.Exchange(ref _disposed, 1);
+        _deferred?.Stop();
+    }
 }

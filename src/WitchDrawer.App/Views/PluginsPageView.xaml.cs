@@ -7,8 +7,8 @@ namespace WitchDrawer.App.Views;
 public partial class PluginsPageView : UserControl
 {
     public PluginsPageView() => InitializeComponent();
-    private async void OnLoaded(object sender, RoutedEventArgs e)
+    private async void OnVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
-        if (DataContext is PluginsViewModel model) await model.LoadAsync();
+        if (IsVisible && DataContext is PluginsViewModel model) await model.LoadAsync();
     }
 }

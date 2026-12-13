@@ -1,7 +1,9 @@
+using System.Diagnostics;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Threading;
 using WitchDrawer.App.Infrastructure;
+using WitchDrawer.App.Views;
 using WitchDrawer.Core.Logging;
 using WitchDrawer.Core.Localization;
 using WitchDrawer.Core.Plugins;
@@ -14,16 +16,15 @@ namespace WitchDrawer.App.Plugins;
 internal sealed class PluginRuntime(PluginService service, IAppLogger logger, Dispatcher dispatcher,
     Func<InstalledPlugin, FrameworkElement, WidgetWindow>? createWindow = null)
 {
-    private sealed record Session(IWidgetPlugin Plugin, PluginLoadContext Context, WidgetWindow Window);
+    private sealed record Session(IWidgetPlugin Plugin, PluginLoadContext Context, WidgetWindow Window, CancellationTokenSource Lifetime);
     private readonly Dictionary<string, Session> _sessions = [];
     private readonly Dictionary<string, string> _errors = [];
     private readonly SemaphoreSlim _gate = new(1, 1);
     private Task? _initialization;
     private bool _closing;
-    private DesktopLayerMonitor? _monitor;
-    private DesktopLayerUpdateQueue? _updates;
-    private nint _desktopHost;
+    internal DesktopLayerCoordinator Layer { get; } = new(dispatcher, logger);
     public event Action? Changed;
+    internal DesktopAlignment Alignment { get; init; } = new();
     public bool IsRunning(string id) => _sessions.ContainsKey(id);
     public string? GetError(string id) => _errors.GetValueOrDefault(id);
 
@@ -36,7 +37,10 @@ internal sealed class PluginRuntime(PluginService service, IAppLogger logger, Di
             {
                 if (_closing) break;
                 if (!plugin.Enabled) continue;
-                try { await EnableAsync(plugin.Manifest.Id); }
+                // Let pending input and first-frame layout run between restored widgets.
+                await Dispatcher.Yield(DispatcherPriority.Background);
+                if (_closing) break;
+                try { await EnableCoreAsync(plugin.Manifest.Id, restoring: true); }
                 catch (Exception exception)
                 {
                     _errors[plugin.Manifest.Id] = exception.GetBaseException().Message;
@@ -50,45 +54,53 @@ internal sealed class PluginRuntime(PluginService service, IAppLogger logger, Di
         Changed?.Invoke();
     }
 
-    public async Task EnableAsync(string id)
+    public Task EnableAsync(string id) => EnableCoreAsync(id, restoring: false);
+
+    private async Task EnableCoreAsync(string id, bool restoring)
     {
         await _gate.WaitAsync();
         try
         {
             if (_closing || _sessions.ContainsKey(id)) return;
-            var installed = (await service.GetInstalledAsync()).Single(p => p.Manifest.Id == id);
+            var installed = (await service.GetInstalledAsync()).SingleOrDefault(p => p.Manifest.Id == id);
+            if (restoring && installed?.Enabled != true) return;
+            if (installed is null) throw new InvalidOperationException("Plugin is not installed.");
             var path = await service.VerifyInstalledAsync(installed);
             var (context, type) = await Task.Run(() => LoadType(path, installed));
             if (_closing) { context.Unload(); return; }
             IWidgetPlugin? plugin = null;
             WidgetWindow? window = null;
+            var lifetime = new CancellationTokenSource();
+            var token = lifetime.Token;
             try
             {
-                plugin = (IWidgetPlugin)Activator.CreateInstance(type)!;
+                plugin = Measure(id, "Constructor", () => (IWidgetPlugin)Activator.CreateInstance(type)!);
                 var settings = new WidgetContext(installed.Settings,
-                    values => service.SaveSettingsAsync(id, values),
+                    values => service.SaveSettingsAsync(id, values, token, installed.Generation),
                     exception => dispatcher.BeginInvoke(() =>
                     {
                         if (_sessions.TryGetValue(id, out var current) && ReferenceEquals(current.Plugin, plugin))
                             FireAndForget.Run(HandleFaultAsync(id, exception), logger, "Plugin fault cleanup failed.");
                     }), () => Strings.Culture);
-                var view = plugin.CreateView(settings) ?? throw new InvalidOperationException("Plugin returned no view.");
+                var view = Measure(id, "CreateView", () => plugin.CreateView(settings)) ?? throw new InvalidOperationException("Plugin returned no view.");
                 window = createWindow?.Invoke(installed, view) ?? new WidgetWindow(installed, view);
+                window.AttachAlignment(Alignment);
                 window.CloseRequested += () => FireAndForget.Run(DisableAsync(id), logger, "Plugin disable failed.");
                 window.LayoutChanged += () => FireAndForget.Run(SaveLayoutAsync(id, window), logger, "Plugin layout save failed.");
-                window.DesktopChanged += () => _updates?.Request();
+                window.DesktopChanged += Layer.Request;
                 window.Show();
-                _sessions.Add(id, new Session(plugin, context, window));
-                await service.SetEnabledAsync(id, true);
+                _sessions.Add(id, new Session(plugin, context, window, lifetime));
+                if (!installed.Enabled) await service.SetEnabledAsync(id, true);
                 _errors.Remove(id);
-                EnsureMonitoring();
-                _updates?.Request();
+                Layer.Register(window, window.MaintainDesktopOwner);
             }
             catch
             {
                 _sessions.Remove(id);
+                lifetime.Cancel();
+                lifetime.Dispose();
                 window?.ForceClose();
-                try { plugin?.Dispose(); } catch (Exception exception) { logger.Error(exception, "Plugin dispose failed after startup failure."); }
+                try { if (plugin is not null) DisposePlugin(id, plugin); } catch (Exception exception) { logger.Error(exception, "Plugin dispose failed after startup failure."); }
                 context.Unload();
                 throw;
             }
@@ -125,6 +137,18 @@ internal sealed class PluginRuntime(PluginService service, IAppLogger logger, Di
         finally { _gate.Release(); Changed?.Invoke(); }
     }
 
+    public async Task ResetSizeAsync(string id)
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            if (_closing) return;
+            await service.ResetSizeAsync(id);
+            if (_sessions.TryGetValue(id, out var session)) session.Window.ResetSize();
+        }
+        finally { _gate.Release(); }
+    }
+
     private async Task HandleFaultAsync(string id, Exception exception)
     {
         if (_closing) return;
@@ -134,56 +158,48 @@ internal sealed class PluginRuntime(PluginService service, IAppLogger logger, Di
         catch { Stop(id); Changed?.Invoke(); throw; }
     }
 
-    public void ShowSettings(string id, Window owner)
+    public void ShowSettings(string id)
     {
+        var owner = Application.Current.MainWindow;
         if (!_sessions.TryGetValue(id, out var session)) return;
         try
         {
-            var view = session.Plugin.CreateSettingsView();
+            var view = Measure(id, "CreateSettingsView", session.Plugin.CreateSettingsView);
             if (view is null)
             {
-                MessageBox.Show(owner, Strings.Get("PluginNoSettings"), session.Window.Title, MessageBoxButton.OK, MessageBoxImage.Information);
+                DialogService.Shared.Notify(Strings.Get("PluginNoSettings"), session.Window.Title, owner);
                 return;
             }
-            var dialog = new Window { Title = session.Window.Title, Content = view, Owner = owner, SizeToContent = SizeToContent.WidthAndHeight,
-                MinWidth = 280, MaxWidth = 800, MaxHeight = 600, WindowStartupLocation = WindowStartupLocation.CenterOwner };
-            dialog.SetResourceReference(Window.BackgroundProperty, "PanelBrush");
+            var dialog = new PluginSettingsWindow(session.Window.Title, view) { Owner = owner };
             dialog.ShowDialog();
-            dialog.Content = null;
         }
         catch (Exception exception) { FireAndForget.Run(HandleFaultAsync(id, exception), logger, "Plugin settings fault cleanup failed."); }
     }
 
+    private T Measure<T>(string id, string operation, Func<T> callback)
+    {
+        var start = Stopwatch.GetTimestamp();
+        try { return callback(); }
+        finally
+        {
+            var elapsed = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            if (elapsed > 1000d / 120)
+                logger.Info($"Slow widget callback {id}.{operation} took {elapsed:F2} ms.");
+        }
+    }
+
+    private void DisposePlugin(string id, IWidgetPlugin plugin) =>
+        Measure(id, "Dispose", () => { plugin.Dispose(); return true; });
+
     private void Stop(string id)
     {
         if (!_sessions.Remove(id, out var session)) return;
+        session.Lifetime.Cancel();
+        session.Lifetime.Dispose();
         session.Window.ForceClose();
-        try { session.Plugin.Dispose(); }
+        try { DisposePlugin(id, session.Plugin); }
         catch (Exception exception) { logger.Error(exception, "Plugin dispose failed: " + id); }
         session.Context.Unload(); // Cooperative; locked old packages are cleaned after restart.
-        if (_sessions.Count == 0) DisposeMonitoring();
-    }
-
-    private void EnsureMonitoring()
-    {
-        if (_updates is not null) return;
-        _updates = new DesktopLayerUpdateQueue(dispatcher, MaintainDesktop,
-            exception => logger.Error(exception, "Plugin desktop layer update failed."));
-        try { _monitor = new DesktopLayerMonitor(); _monitor.LayerChanged += _updates.Request; }
-        catch (Exception exception) { logger.Error(exception, "Plugin desktop monitoring unavailable."); }
-    }
-    private void MaintainDesktop()
-    {
-        if (_closing) return;
-        if (DesktopWindowLayer.IsEnabled)
-            _desktopHost = DesktopWindowLayer.Maintain(_desktopHost, _sessions.Values.Select(s => s.Window.NativeHandle));
-        else foreach (var session in _sessions.Values) session.Window.RecoverDesktop();
-    }
-    private void DisposeMonitoring()
-    {
-        if (_monitor is not null && _updates is not null) _monitor.LayerChanged -= _updates.Request;
-        _monitor?.Dispose(); _monitor = null;
-        _updates?.Dispose(); _updates = null;
     }
 
     private Task SaveLayoutAsync(string id, WidgetWindow window)
@@ -191,8 +207,8 @@ internal sealed class PluginRuntime(PluginService service, IAppLogger logger, Di
         var origin = window.PreferredOriginDip;
         var pixels = window.PreferredOriginPixels;
         return service.SavePreferredLayoutAsync(id, origin.X, origin.Y,
-            window.SizeToContent == SizeToContent.Manual ? window.Width : window.ActualWidth,
-            window.SizeToContent == SizeToContent.Manual ? window.Height : window.ActualHeight,
+            window.SizeToContent == SizeToContent.Manual ? window.Width : null,
+            window.SizeToContent == SizeToContent.Manual ? window.Height : null,
             pixels?.X, pixels?.Y);
     }
 
@@ -210,6 +226,6 @@ internal sealed class PluginRuntime(PluginService service, IAppLogger logger, Di
                 Stop(id);
             }
         }
-        finally { DisposeMonitoring(); _gate.Release(); }
+        finally { _gate.Release(); }
     }
 }

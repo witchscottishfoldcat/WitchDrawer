@@ -5,13 +5,13 @@
 <h1 align="center">WitchDrawer</h1>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.4.4-blue" alt="Version 1.4.4" />
+  <img src="https://img.shields.io/badge/version-1.5.0-blue" alt="Version 1.5.0" />
   <img src="https://img.shields.io/badge/platform-Windows%20x64-blue" alt="Windows x64" />
   <img src="https://img.shields.io/badge/.NET-10.0-purple" alt=".NET 10" />
 </p>
 
 <p align="center">
-  <a href="README.md">简体中文</a> · English · <a href="https://github.com/witchscottishfoldcat/WitchDrawer/releases/latest">Download</a> · <a href="docs/releases/v1.4.4.md">Release notes (Chinese)</a>
+  <a href="README.md">简体中文</a> · English · <a href="https://github.com/witchscottishfoldcat/WitchDrawer/releases/latest">Download</a> · <a href="docs/releases/v1.5.0.md">Release notes (Chinese)</a>
 </p>
 
 WitchDrawer is a lightweight Windows desktop file organizer built with native WPF. Keep frequently used files in desktop boxes, organize them with drag and drop, and open them through quick search.
@@ -94,7 +94,7 @@ You can migrate the directory using the data storage location setting. Restart t
 
 ## Development and build
 
-The plugin center (in development) supports optional native WPF desktop widgets, local ZIP installation and offline use. Authors submit metadata through PRs to `plugins/entries/` in the separate [WitchDrawer.Plugins repository](https://github.com/witchscottishfoldcat/WitchDrawer.Plugins); approved, pinned packages are distributed through GitHub Releases. Desktop Clock v1.0.0 is published and listed; refresh the catalog in a development build that supports plugins to install it. Development sources also include the redesigned Clock v1.1.1 and CPU/memory Performance Monitor v1.0.0 for local packaging; these new versions are not yet in the online catalog. See the [author guide and widget samples](plugins/README.md).
+The plugin center supports optional native WPF desktop widgets, local ZIP installation and offline use. Authors submit metadata through PRs to `plugins/entries/` in the separate [WitchDrawer.Plugins repository](https://github.com/witchscottishfoldcat/WitchDrawer.Plugins); approved, pinned packages are distributed through GitHub Releases. The catalog lists Desktop Clock v1.2.0 and Performance Monitor v1.1.0. Select **Refresh catalog** to check for updates. For a running widget, select **Disable and update**, review the trust prompt, then enable the widget again after installation. See the [author guide and widget samples](plugins/README.md).
 
 Requires Windows and .NET SDK `10.0.300` or a compatible .NET 10 SDK (see [global.json](global.json)). Run from the repository root:
 
@@ -116,7 +116,7 @@ Packaging requires Inno Setup 6. The version is defined in [Directory.Build.prop
 ```powershell
 dotnet build WitchDrawer.sln --configuration Release
 dotnet test WitchDrawer.sln --configuration Release
-.\tools\Publish-WitchDrawer.ps1 -Version 1.4.4
+.\tools\Publish-WitchDrawer.ps1 -Version 1.5.0
 ```
 
 The script creates a self-contained Windows x64 installer, a complete portable ZIP and a SHA-256 file for each in `publish/`. It fails if the Inno Setup compiler is unavailable. Before publishing, verify that the fully extracted ZIP launches, compare checksums with `Get-FileHash`, and upload all four files.

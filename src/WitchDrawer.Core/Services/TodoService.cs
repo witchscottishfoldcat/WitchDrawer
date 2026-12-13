@@ -93,7 +93,7 @@ public sealed class TodoService
         ExecuteAsync(async () =>
         {
             var normalizedTitle = NormalizeTitle(title);
-            var existing = await RequireTodoAsync(todoId, cancellationToken);
+            var existing = await RequireTodoAsync(todoId, cancellationToken, expectedArchived: false);
             var updatedAt = _timeProvider.GetUtcNow();
             await _repository.UpdateTodoTitleAsync(todoId, normalizedTitle, expectedTitle, updatedAt, cancellationToken);
             Changes.Publish(existing.BoxId);
@@ -103,7 +103,7 @@ public sealed class TodoService
     public Task<TodoItem> SetCompletedAsync(Guid todoId, bool isCompleted, CancellationToken cancellationToken = default) =>
         ExecuteAsync(async () =>
         {
-            var existing = await RequireTodoAsync(todoId, cancellationToken);
+            var existing = await RequireTodoAsync(todoId, cancellationToken, expectedArchived: false);
             if (existing.IsCompleted == isCompleted) return existing;
             var updatedAt = _timeProvider.GetUtcNow();
             DateTimeOffset? completedAt = isCompleted ? updatedAt : null;
@@ -121,11 +121,11 @@ public sealed class TodoService
             return true;
         }, cancellationToken);
 
-    public Task<TodoDeleteUndo> DeleteWithUndoAsync(Guid todoId, CancellationToken cancellationToken = default) =>
+    public Task<TodoDeleteUndo> DeleteWithUndoAsync(Guid todoId, CancellationToken cancellationToken = default, bool? expectedArchived = null) =>
         ExecuteAsync(async () =>
         {
-            var existing = await RequireTodoAsync(todoId, cancellationToken);
-            await _repository.RemoveTodoAsync(todoId, cancellationToken);
+            var existing = await RequireTodoAsync(todoId, cancellationToken, expectedArchived);
+            await _repository.RemoveTodoAsync(todoId, cancellationToken, existing.IsArchived);
             var undo = new TodoDeleteUndo(Guid.NewGuid(), existing.BoxId, _timeProvider.GetUtcNow() + DeleteUndoWindow);
             _undoEntries.Add(undo.Token, (existing, undo.ExpiresAt));
             Changes.Publish(existing.BoxId);
@@ -168,8 +168,18 @@ public sealed class TodoService
         var box = await _repository.GetBoxAsync(boxId, cancellationToken) ?? throw new InvalidOperationException(Strings.Get("TheTaskBoxDoesNotExistOrWasDeleted"));
         if (box.Type != BoxType.Todo) throw new InvalidOperationException(Strings.Get("OnlyTasksInTaskBoxesCanBeEdited"));
     }
-    private async Task<TodoItem> RequireTodoAsync(Guid todoId, CancellationToken cancellationToken) =>
-        await _repository.GetTodoAsync(todoId, cancellationToken) ?? throw new InvalidOperationException(Strings.Get("TheTaskDoesNotExistOrWasDeleted"));
+    private async Task<TodoItem> RequireTodoAsync(Guid todoId, CancellationToken cancellationToken, bool? expectedArchived = null)
+    {
+        var item = await _repository.GetTodoAsync(todoId, cancellationToken)
+            ?? throw new InvalidOperationException(Strings.Get("TheTaskDoesNotExistOrWasDeleted"));
+        if (expectedArchived.HasValue && item.IsArchived != expectedArchived)
+        {
+            throw new InvalidOperationException(Strings.Get("TheTaskWasChangedOrDeletedCancelEditingAnd"));
+        }
+
+        return item;
+    }
+
     private static string NormalizeTitle(string title)
     {
         var normalized = title?.Trim() ?? string.Empty;

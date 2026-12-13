@@ -14,30 +14,11 @@ public partial class DesktopBoxWindow
 {
     private async void OnDrawerIconMouseMove(object sender, MouseEventArgs e)
     {
-        if (_dragStartPoint is null || _dragStartItem is null)
-        {
-            return;
-        }
-
-        if (e.LeftButton != MouseButtonState.Pressed)
-        {
-            ClearPendingIconDrag();
-            return;
-        }
-
         IInputElement coordinateSpace = ReferenceEquals(sender, DrawerSecondaryPopupRoot)
             ? DrawerSecondaryPopupRoot
             : this;
-        var current = e.GetPosition(coordinateSpace);
-        if (Math.Abs(current.X - _dragStartPoint.Value.X) < SystemParameters.MinimumHorizontalDragDistance
-            && Math.Abs(current.Y - _dragStartPoint.Value.Y) < SystemParameters.MinimumVerticalDragDistance)
-        {
-            return;
-        }
-
-        var drawerItem = _dragStartItem;
-        ClearPendingIconDrag();
-        if (!_itemDragGate.TryEnter())
+        var drawerItem = _selection.TakeDrag(e, coordinateSpace, allowModifiers: true);
+        if (drawerItem is null || !_itemDragGate.TryEnter())
         {
             return;
         }
@@ -57,41 +38,8 @@ public partial class DesktopBoxWindow
     private async void OnIconMouseMove(object sender, MouseEventArgs e)
     {
         var itemList = sender as ListBox ?? ActiveItemsList;
-        if (_dragStartPoint is null || _dragStartItem is null)
-        {
-            return;
-        }
-
-        if (e.LeftButton != MouseButtonState.Pressed)
-        {
-            ClearPendingIconDrag();
-            return;
-        }
-
-        var current = e.GetPosition(itemList);
-        var distanceX = Math.Abs(current.X - _dragStartPoint.Value.X);
-        var distanceY = Math.Abs(current.Y - _dragStartPoint.Value.Y);
-        if (distanceX < SystemParameters.MinimumHorizontalDragDistance
-            && distanceY < SystemParameters.MinimumVerticalDragDistance)
-        {
-            return;
-        }
-
-        // 按住修饰键（Ctrl/Shift）的按下-移动视为选择手势而非拖拽：
-        // 否则 Ctrl+点击时的轻微抖动会误启动 OLE 拖拽，
-        // 弹出虚线落点预览框，松手甚至可能误移动图标。
-        if (Keyboard.Modifiers != ModifierKeys.None)
-        {
-            ClearPendingIconDrag();
-            return;
-        }
-
-        var drawerItem = _dragStartItem;
-        // DoDragDrop runs a nested OLE message loop. Clear the pending gesture and close
-        // the gate before entering it so re-entrant MouseMove events cannot start a
-        // second nested drag operation.
-        ClearPendingIconDrag();
-        if (!_itemDragGate.TryEnter())
+        var drawerItem = _selection.TakeDrag(e, itemList, allowModifiers: false);
+        if (drawerItem is null || !_itemDragGate.TryEnter())
         {
             return;
         }
@@ -112,19 +60,18 @@ public partial class DesktopBoxWindow
     {
         // 不在按下时激活：盒子窗口带 WS_EX_NOACTIVATE，刻意让点选不抬升（防闪帧）。
         // 键盘激活推迟到拖拽真正开始时（OnIconMouseMove 超过阈值后）。
-        _dragStartPoint = e.GetPosition(itemList);
-        _dragStartItem = null;
+        _selection.CancelDrag();
 
         if (TryGetDrawerItem(e.OriginalSource, out var drawerItem))
         {
             itemList.SelectedItem = drawerItem;
-            _keyboardDeleteTarget = drawerItem;
-            _dragStartItem = drawerItem;
+            _selection.KeyboardTarget = drawerItem;
+            _selection.BeginDrag(e.GetPosition(itemList), drawerItem);
         }
         else
         {
             itemList.SelectedItem = null;
-            _keyboardDeleteTarget = null;
+            _selection.KeyboardTarget = null;
         }
     }
 
@@ -206,7 +153,7 @@ public partial class DesktopBoxWindow
                 var moved = await payload.DropCompletion;
                 if (moved && payload.TargetBoxId != ViewModel.BoxId)
                 {
-                    _keyboardDeleteTarget = null;
+                    _selection.KeyboardTarget = null;
                 }
             }
             else if (ShouldExportItemAfterDrag(
@@ -219,7 +166,7 @@ public partial class DesktopBoxWindow
                 var exported = await ViewModel.ExportItemToDesktopAsync(drawerItem);
                 if (exported)
                 {
-                    _keyboardDeleteTarget = null;
+                    _selection.KeyboardTarget = null;
                 }
             }
             // A cancelled OLE gesture must never export a file.

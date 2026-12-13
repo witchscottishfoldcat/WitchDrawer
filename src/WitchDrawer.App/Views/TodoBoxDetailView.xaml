@@ -1,64 +1,13 @@
 <UserControl x:Class="WitchDrawer.App.Views.TodoBoxDetailView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:loc="clr-namespace:WitchDrawer.App.Localization"
+             xmlns:vm="clr-namespace:WitchDrawer.App.ViewModels"
+             xmlns:loc="clr-namespace:WitchDrawer.App.Localization"
              xmlns:controls="clr-namespace:WitchDrawer.App.Controls"
              MinHeight="300"
              UseLayoutRounding="True"
              SnapsToDevicePixels="True">
     <UserControl.Resources>
-        <Style x:Key="TodoTabStyle" TargetType="RadioButton">
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
-            <Setter Property="FontSize" Value="13" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="RadioButton">
-                        <Grid Background="Transparent" MinHeight="38">
-                            <Border x:Name="Surface" Padding="10,4" CornerRadius="6" Margin="0,0,0,3">
-                                <ContentPresenter VerticalAlignment="Center" />
-                            </Border>
-                            <Border x:Name="Indicator" Height="2" CornerRadius="1" VerticalAlignment="Bottom" Margin="10,0" />
-                        </Grid>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Surface" Property="Background" Value="{DynamicResource HoverBrush}" />
-                            </Trigger>
-                            <Trigger Property="IsChecked" Value="True">
-                                <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
-                                <Setter Property="FontWeight" Value="SemiBold" />
-                                <Setter TargetName="Indicator" Property="Background" Value="{DynamicResource AccentBrush}" />
-                            </Trigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="Surface" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <Style x:Key="TodoListStyle" TargetType="{x:Type ListBox}" BasedOn="{StaticResource {x:Type ListBox}}">
-            <Setter Property="Padding" Value="0" />
-            <Setter Property="ScrollViewer.CanContentScroll" Value="True" />
-            <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
-            <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto" />
-            <Setter Property="VirtualizingPanel.IsVirtualizing" Value="True" />
-            <Setter Property="VirtualizingPanel.VirtualizationMode" Value="Recycling" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="{x:Type ListBox}">
-                        <ScrollViewer Focusable="False"
-                                      CanContentScroll="{TemplateBinding ScrollViewer.CanContentScroll}"
-                                      HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}"
-                                      VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}">
-                            <ItemsPresenter />
-                        </ScrollViewer>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
         <Style x:Key="TodoRowContainerStyle" TargetType="{x:Type ListBoxItem}">
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
@@ -68,8 +17,8 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="{x:Type ListBoxItem}">
                         <Border x:Name="RowSurface"
-                                MinHeight="46"
-                                Padding="8,4"
+                                MinHeight="45"
+                                Padding="0,5,4,5"
                                 Background="Transparent"
                                 BorderBrush="{DynamicResource BorderBrushSoft}"
                                 BorderThickness="0,0,0,1">
@@ -92,14 +41,14 @@
                                         Property="BorderBrush"
                                         Value="{DynamicResource AccentBrush}" />
                             </Trigger>
-                            <DataTrigger Binding="{Binding IsEditing}" Value="True">
+                            <Trigger Property="IsKeyboardFocusWithin" Value="True">
                                 <Setter TargetName="RowSurface"
                                         Property="Background"
                                         Value="{DynamicResource AccentSoftBrush}" />
                                 <Setter TargetName="RowSurface"
                                         Property="BorderBrush"
                                         Value="{DynamicResource AccentBrush}" />
-                            </DataTrigger>
+                            </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
@@ -150,10 +99,10 @@
                             <DataTrigger Binding="{Binding IsCompleted}" Value="True">
                                 <Setter TargetName="CompletionRing"
                                         Property="Fill"
-                                        Value="{DynamicResource AccentBrush}" />
+                                        Value="{DynamicResource PositiveBrush}" />
                                 <Setter TargetName="CompletionRing"
                                         Property="Stroke"
-                                        Value="{DynamicResource AccentBrush}" />
+                                        Value="{DynamicResource PositiveBrush}" />
                                 <Setter TargetName="CompletionCheck"
                                         Property="Visibility"
                                         Value="Visible" />
@@ -164,7 +113,7 @@
             </Setter>
         </Style>
 
-        <DataTemplate x:Key="TodoDetailItemTemplate">
+        <DataTemplate DataType="{x:Type vm:TodoItemViewModel}">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
@@ -187,147 +136,139 @@
         </DataTemplate>
     </UserControl.Resources>
 
-    <Border Padding="20,16" Background="{DynamicResource PanelBrush}"
-            BorderBrush="{DynamicResource BorderBrushSoft}" BorderThickness="1" CornerRadius="16">
-        <Grid>
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="*" />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-            </Grid.RowDefinitions>
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
 
-            <DockPanel LastChildFill="True" Margin="0,0,0,16">
-                <StackPanel DockPanel.Dock="Right" VerticalAlignment="Center"
-                            Visibility="{Binding IsEmpty, Converter={StaticResource InverseBooleanToVisibilityConverter}}"
-                            ToolTip="{loc:Text TaskCompletionProgress}">
-                    <TextBlock HorizontalAlignment="Right" FontSize="12" Foreground="{DynamicResource TextMutedBrush}">
-                        <Run Text="{loc:Text Completed2}" /><Run Text="{Binding CompletionPercentage, Mode=OneWay, StringFormat={}{0}%}" FontWeight="SemiBold" />
-                    </TextBlock>
-                    <ProgressBar Height="4" Width="88" Margin="0,5,0,0" Minimum="0" Maximum="100"
-                                 Value="{Binding CompletionPercentage, Mode=OneWay}" Background="{DynamicResource BorderBrushSoft}"
-                                 Foreground="{DynamicResource AccentBrush}" BorderThickness="0"
-                                 AutomationProperties.Name="{loc:Text TaskCompletionProgress}" />
-                </StackPanel>
-                <StackPanel Orientation="Horizontal">
-                    <Border Width="36" Height="36" CornerRadius="10" Background="{DynamicResource AccentSoftBrush}">
-                        <Path Data="M2,5 L4,7 L8,2 M11,5 L20,5 M2,14 L4,16 L8,11 M11,14 L20,14"
-                              Width="19" Height="15" Stretch="Uniform" Stroke="{DynamicResource AccentBrush}"
-                              StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
-                    </Border>
-                    <TextBlock Text="{loc:Text TaskList}" Margin="10,0,0,0" VerticalAlignment="Center"
-                               FontSize="21" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
-                </StackPanel>
+        <Border CornerRadius="12" Padding="13,6,6,6" Background="{DynamicResource PanelBrush}" BorderThickness="1">
+            <Border.Style>
+                <Style TargetType="Border">
+                    <Setter Property="BorderBrush" Value="{DynamicResource BorderBrushSoft}" />
+                    <Style.Triggers>
+                        <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                        </Trigger>
+                    </Style.Triggers>
+                </Style>
+            </Border.Style>
+            <DockPanel>
+                <TextBlock Text="&#xE710;" FontFamily="Segoe Fluent Icons" FontSize="15" VerticalAlignment="Center"
+                           Foreground="{DynamicResource AccentBrush}" Margin="0,0,10,0" />
+                <Button DockPanel.Dock="Right" Command="{Binding AddTodoCommand}" Style="{StaticResource PrimaryButtonStyle}"
+                        Content="{loc:Text AddTask2}" Height="34" Padding="16,0" />
+                <Grid Margin="0,0,8,0">
+                    <TextBox x:Name="NewTodoInput" Text="{Binding NewTodoTitle, UpdateSourceTrigger=PropertyChanged}"
+                             KeyDown="OnNewTodoKeyDown" MaxLength="200" VerticalContentAlignment="Center"
+                             Padding="0" FontSize="14" Background="Transparent" BorderThickness="0"
+                             Foreground="{DynamicResource TextPrimaryBrush}" ToolTip="{loc:Text EnterATaskAndPressEnterToAdd2}"
+                             AutomationProperties.Name="{loc:Text NewTaskText}" />
+                    <TextBlock Text="{loc:Text TodoQuickEntry}" IsHitTestVisible="False" VerticalAlignment="Center"
+                               Foreground="{DynamicResource TextMutedBrush}" FontSize="13"
+                               Visibility="{Binding Text.Length, ElementName=NewTodoInput, Converter={StaticResource ZeroToVisibilityConverter}}" />
+                </Grid>
             </DockPanel>
+        </Border>
 
-            <Grid Grid.Row="1" Margin="0,0,0,10">
+        <DockPanel Grid.Row="1" Margin="3,16,0,4"
+                   Visibility="{Binding IsEmpty, Converter={StaticResource InverseBooleanToVisibilityConverter}}">
+            <controls:TodoSortButton DockPanel.Dock="Right" ToolTip="{loc:Text ChooseSortOrder}"
+                                     AutomationProperties.Name="{loc:Text SortOrder}" Style="{StaticResource GhostButtonStyle}"
+                                     Foreground="{DynamicResource TextMutedBrush}" FontSize="12" Padding="10,5">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE8CB;" FontFamily="Segoe Fluent Icons" VerticalAlignment="Center" Margin="0,0,6,0" />
+                    <TextBlock Text="{loc:Text SortOrder}" />
+                    <TextBlock Text="&#xE70D;" FontFamily="Segoe Fluent Icons" FontSize="9" Margin="7,0,0,0" VerticalAlignment="Center" />
+                </StackPanel>
+            </controls:TodoSortButton>
+            <TextBlock Foreground="{DynamicResource TextMutedBrush}" FontWeight="SemiBold" VerticalAlignment="Center"
+                       Visibility="{Binding HasActiveTodos, Converter={StaticResource BooleanToVisibilityConverter}}">
+                <Run Text="{loc:Text Remaining2}" /><Run Text="{Binding RemainingCount, Mode=OneWay}" />
+            </TextBlock>
+            <TextBlock Text="{loc:Text AllTasksCompleted}" Foreground="{DynamicResource PositiveBrush}"
+                       VerticalAlignment="Center" Visibility="{Binding HasActiveTodos, Converter={StaticResource InverseBooleanToVisibilityConverter}}" />
+        </DockPanel>
+        <ListBox Grid.Row="2" x:Name="DisplayedList" ItemsSource="{Binding Rows}"
+                 ItemContainerStyle="{StaticResource TodoRowContainerStyle}" Style="{StaticResource SmoothListBoxStyle}" Margin="0,0,-12,0"
+                 VirtualizingPanel.ScrollUnit="Pixel">
+            <ListBox.Resources>
+                <DataTemplate DataType="{x:Type vm:TodoBoxDetailViewModel}">
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" Command="{Binding ArchiveCompletedCommand}" Padding="10,5"
+                                Style="{StaticResource GhostButtonStyle}" Foreground="{DynamicResource AccentBrush}"
+                                Content="{loc:Text ArchiveCompleted}" ToolTip="{loc:Text MoveAllCompletedTasksToTheArchive}" />
+                        <ToggleButton IsChecked="{Binding CompletedExpanded}" HorizontalAlignment="Left"
+                                      Cursor="Hand" AutomationProperties.Name="{loc:Text TodoCollapseCompleted}">
+                            <ToggleButton.Template>
+                                <ControlTemplate TargetType="ToggleButton">
+                                    <Border x:Name="ToggleSurface" CornerRadius="7" Padding="7,6" Background="Transparent">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock x:Name="Arrow" Text="&#xE76C;" FontFamily="Segoe Fluent Icons"
+                                                       Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,9,0"
+                                                       VerticalAlignment="Center" FontSize="10" />
+                                            <TextBlock Foreground="{DynamicResource TextMutedBrush}" FontWeight="SemiBold">
+                                                <Run Text="{loc:Text Completed2}" /><Run Text="{Binding CompletedCount, Mode=OneWay}" />
+                                            </TextBlock>
+                                        </StackPanel>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsChecked" Value="True">
+                                            <Setter TargetName="Arrow" Property="Text" Value="&#xE70D;" />
+                                        </Trigger>
+                                        <Trigger Property="IsKeyboardFocused" Value="True">
+                                            <Setter TargetName="ToggleSurface" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </ToggleButton.Template>
+                        </ToggleButton>
+                    </DockPanel>
+                </DataTemplate>
+            </ListBox.Resources>
+        </ListBox>
+        <StackPanel Grid.Row="2" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,0,0,32"
+                    Visibility="{Binding IsEmpty, Converter={StaticResource BooleanToVisibilityConverter}}">
+            <Border Width="60" Height="60" Background="{DynamicResource AccentSoftBrush}" CornerRadius="19">
+                <TextBlock Text="&#xE9D5;" FontFamily="Segoe Fluent Icons" FontSize="27"
+                           Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" HorizontalAlignment="Center" />
+            </Border>
+            <TextBlock Text="{loc:Text NoTasksYet2}" FontSize="17" FontWeight="SemiBold" Margin="0,16,0,5"
+                       Foreground="{DynamicResource TextPrimaryBrush}" HorizontalAlignment="Center" />
+            <TextBlock Text="{loc:Text TodoEmptyHint}" FontSize="13" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center" />
+        </StackPanel>
+        <TextBlock Grid.Row="3" Margin="2,5" Text="{Binding StatusText}" ToolTip="{Binding StatusText}"
+                   TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextMutedBrush}" FontSize="12"
+                   AutomationProperties.LiveSetting="Polite">
+            <TextBlock.Style>
+                <Style TargetType="TextBlock">
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding StatusText}" Value="">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding Undo.IsAvailable}" Value="True">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </TextBlock.Style>
+        </TextBlock>
+        <Border Grid.Row="3" Margin="0,10,0,0" Padding="10,6" CornerRadius="9"
+                Background="{DynamicResource AccentSoftBrush}"
+                Visibility="{Binding Undo.IsAvailable, Converter={StaticResource BooleanToVisibilityConverter}}">
+            <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <Grid Margin="0,0,8,0">
-                    <TextBox x:Name="NewTodoInput" Text="{Binding NewTodoTitle, UpdateSourceTrigger=PropertyChanged}"
-                             KeyDown="OnNewTodoKeyDown" MaxLength="200" Height="38" Padding="11,0"
-                             VerticalContentAlignment="Center" FontSize="13" Background="{DynamicResource PanelAltBrush}"
-                             Foreground="{DynamicResource TextPrimaryBrush}" BorderBrush="{DynamicResource BorderBrushSoft}"
-                             BorderThickness="1" ToolTip="{loc:Text EnterATaskAndPressEnterToAdd2}"
-                             AutomationProperties.Name="{loc:Text NewTaskText}" />
-                    <TextBlock Text="{loc:Text AddSomethingToDo}" Margin="12,0" IsHitTestVisible="False" VerticalAlignment="Center"
-                               Foreground="{DynamicResource TextMutedBrush}" FontSize="13">
-                        <TextBlock.Style>
-                            <Style TargetType="TextBlock">
-                                <Setter Property="Visibility" Value="Collapsed" />
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding NewTodoTitle}" Value="">
-                                        <Setter Property="Visibility" Value="Visible" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </TextBlock.Style>
-                    </TextBlock>
-                </Grid>
-                <Button Grid.Column="1" Command="{Binding AddTodoCommand}" Style="{StaticResource PrimaryButtonStyle}"
-                        Height="38" Padding="14,0" AutomationProperties.Name="{loc:Text AddTask2}">
-                    <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="&#xE710;" FontFamily="Segoe Fluent Icons" FontSize="12" Margin="0,0,7,0" VerticalAlignment="Center" />
-                        <TextBlock Text="{loc:Text AddTask2}" />
-                    </StackPanel>
-                </Button>
+                <TextBlock Text="{loc:Text OneTaskDeleted}" Foreground="{DynamicResource TextPrimaryBrush}"
+                           FontSize="11.5" VerticalAlignment="Center" />
+                <Button Grid.Column="1" Content="{loc:Text UndoDeletion}" Command="{Binding UndoDeleteCommand}"
+                        Width="112" Height="34" Padding="12,0" FontSize="12"
+                        Style="{StaticResource GhostButtonStyle}" Foreground="{DynamicResource AccentBrush}" />
             </Grid>
-
-            <Grid Grid.Row="2" Margin="0,0,0,4">
-                <Border VerticalAlignment="Bottom" Height="1" Background="{DynamicResource BorderBrushSoft}" />
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
-                    <RadioButton Style="{StaticResource TodoTabStyle}" IsChecked="{Binding ShowActive}"
-                                 AutomationProperties.Name="{loc:Text IncompleteTasks}">
-                        <TextBlock><Run Text="{loc:Text Remaining2}" /><Run Text="{Binding RemainingCount, Mode=OneWay}" /></TextBlock>
-                    </RadioButton>
-                    <RadioButton Style="{StaticResource TodoTabStyle}" IsChecked="{Binding ShowCompleted}" Margin="2,0,0,0"
-                                 AutomationProperties.Name="{loc:Text CompletedTasks}">
-                        <TextBlock><Run Text="{loc:Text Completed2}" /><Run Text="{Binding CompletedCount, Mode=OneWay}" /></TextBlock>
-                    </RadioButton>
-                </StackPanel>
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                    <controls:TodoSortButton ToolTip="{loc:Text ChooseSortOrder}" AutomationProperties.Name="{loc:Text SortOrder}"
-                                             Style="{StaticResource GhostButtonStyle}" FontSize="12" Padding="10,3">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="{loc:Text SortOrder}" VerticalAlignment="Center" />
-                            <TextBlock Text="&#xE70D;" FontFamily="Segoe Fluent Icons" FontSize="8" Margin="6,0,0,0"
-                                       Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </controls:TodoSortButton>
-                    <Button Content="{loc:Text ArchiveCompleted}" Command="{Binding ArchiveCompletedCommand}"
-                            Style="{StaticResource GhostButtonStyle}" FontSize="12" Padding="8,3"
-                            Foreground="{DynamicResource TextMutedBrush}"
-                            Visibility="{Binding ShowCompleted, Converter={StaticResource BooleanToVisibilityConverter}}" />
-                </StackPanel>
-            </Grid>
-            <Grid Grid.Row="3">
-                <ListBox x:Name="DisplayedList" ItemsSource="{Binding DisplayedTodos}"
-                         Style="{StaticResource TodoListStyle}" ItemTemplate="{StaticResource TodoDetailItemTemplate}"
-                         ItemContainerStyle="{StaticResource TodoRowContainerStyle}" AutomationProperties.Name="{loc:Text TaskList}" />
-                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center"
-                            Visibility="{Binding DisplayedTodos.Count, Converter={StaticResource ZeroToVisibilityConverter}}">
-                    <TextBlock FontFamily="Segoe Fluent Icons" Text="&#xE73E;" FontSize="22" HorizontalAlignment="Center"
-                               Foreground="{DynamicResource AccentBrush}" />
-                    <TextBlock Margin="0,6,0,0" FontSize="14" Foreground="{DynamicResource TextPrimaryBrush}">
-                        <TextBlock.Style>
-                            <Style TargetType="TextBlock">
-                                <Setter Property="Text" Value="{loc:Text NoTasksYet2}" />
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding HasCompletedTodos}" Value="True">
-                                        <Setter Property="Text" Value="{loc:Text AllTasksCompleted}" />
-                                    </DataTrigger>
-                                    <DataTrigger Binding="{Binding ShowCompleted}" Value="True">
-                                        <Setter Property="Text" Value="{loc:Text NoCompletedTodosYet}" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </TextBlock.Style>
-                    </TextBlock>
-                </StackPanel>
-            </Grid>
-            <TextBlock Grid.Row="4" Margin="2,5" Text="{Binding StatusText}" ToolTip="{Binding StatusText}"
-                       TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextMutedBrush}" FontSize="12"
-                       AutomationProperties.LiveSetting="Polite"
-                       Visibility="{Binding Undo.IsAvailable, Converter={StaticResource InverseBooleanToVisibilityConverter}}" />
-            <Border Grid.Row="5" Margin="0,10,0,0" Padding="10,6" CornerRadius="9"
-                    Background="{DynamicResource AccentSoftBrush}"
-                    Visibility="{Binding Undo.IsAvailable, Converter={StaticResource BooleanToVisibilityConverter}}">
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Text="{loc:Text OneTaskDeleted}" Foreground="{DynamicResource TextPrimaryBrush}"
-                               FontSize="11.5" VerticalAlignment="Center" />
-                    <Button Grid.Column="1" Content="{loc:Text UndoDeletion}" Command="{Binding UndoDeleteCommand}"
-                            Width="112" Height="34" Padding="12,0" FontSize="12"
-                            Style="{StaticResource GhostButtonStyle}" Foreground="{DynamicResource AccentBrush}" />
-                </Grid>
-            </Border>
-        </Grid>
-    </Border>
+        </Border>
+    </Grid>
 </UserControl>

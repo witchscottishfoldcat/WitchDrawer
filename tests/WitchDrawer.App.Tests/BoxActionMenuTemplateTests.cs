@@ -10,10 +10,26 @@ public sealed class BoxActionMenuTemplateTests
     private static readonly XNamespace XamlNamespace =
         "http://schemas.microsoft.com/winfx/2006/xaml";
 
+    [Theory]
+    [InlineData("ArchivePageView", "IsArchivePage")]
+    [InlineData("PluginsPageView", "IsPluginsPage")]
+    [InlineData("AboutPageView", "IsAboutPage")]
+    [InlineData("SettingsPageView", "IsSettingsPage")]
+    [InlineData("TodoBoxDetailView", "IsSelectedTodoBox")]
+    public void HiddenMainViews_AreOnlyCreatedByTheirPageHost(string page, string visibility)
+    {
+        var document = XDocument.Load(GetMainWindowXamlPath());
+        Assert.DoesNotContain(document.Descendants(), element => element.Name.LocalName == page);
+        var host = Assert.Single(document.Descendants(), element => element.Name.LocalName == "LazyPageHost"
+            && (string?)element.Attribute("PageType") == $"{{x:Type views:{page}}}");
+        Assert.Contains(visibility, (string?)host.Attribute("Visibility"));
+        Assert.Contains("FallbackValue=Collapsed", (string?)host.Attribute("Visibility"));
+    }
+
     [Fact]
     public void PositionActions_ArePlacedInTheirIntendedScopes()
     {
-        var document = XDocument.Load(GetMainWindowXamlPath());
+        var document = XDocument.Load(Path.Combine(Path.GetDirectoryName(GetMainWindowXamlPath())!, "Views", "BoxToolbarView.xaml"));
         var actionsPopup = Assert.Single(
             document.Descendants(PresentationNamespace + "Popup"),
             element => (string?)element.Attribute(XamlNamespace + "Name") == "BoxActionsPopup");
@@ -31,15 +47,16 @@ public sealed class BoxActionMenuTemplateTests
         Assert.Contains(
             actionButtons,
             button => (string?)button.Attribute("Click") == "OnRecallBoxClicked");
-        var recordButtons = document
+        var settings = XDocument.Load(Path.Combine(Path.GetDirectoryName(GetMainWindowXamlPath())!, "Views", "LayoutBackupCard.xaml"));
+        var recordButtons = settings
             .Descendants(PresentationNamespace + "Button")
             .Where(button => (string?)button.Attribute("Click") == "OnRecordLayoutBackupClicked")
             .ToArray();
-        var restoreButtons = document
+        var restoreButtons = settings
             .Descendants(PresentationNamespace + "Button")
             .Where(button => (string?)button.Attribute("Click") == "OnRestoreLayoutBackupClicked")
             .ToArray();
-        var deleteButtons = document
+        var deleteButtons = settings
             .Descendants(PresentationNamespace + "Button")
             .Where(button => (string?)button.Attribute("Click") == "OnDeleteLayoutBackupClicked")
             .ToArray();
@@ -56,7 +73,7 @@ public sealed class BoxActionMenuTemplateTests
         for (var slot = 1; slot <= 3; slot++)
         {
             var status = Assert.Single(
-                document.Descendants(PresentationNamespace + "TextBlock"),
+                settings.Descendants(PresentationNamespace + "TextBlock"),
                 element => (string?)element.Attribute(XamlNamespace + "Name") == $"LayoutBackupSlot{slot}Status");
             Assert.Equal("{loc:Text Empty}", (string?)status.Attribute("Text"));
         }
@@ -71,7 +88,7 @@ public sealed class BoxActionMenuTemplateTests
     [Fact]
     public void RecallConfirmation_BoxNameBindingIsOneWay()
     {
-        var document = XDocument.Load(GetMainWindowXamlPath());
+        var document = XDocument.Load(Path.Combine(Path.GetDirectoryName(GetMainWindowXamlPath())!, "Views", "BoxToolbarView.xaml"));
         var recallPopup = Assert.Single(
             document.Descendants(PresentationNamespace + "Popup"),
             element => (string?)element.Attribute(XamlNamespace + "Name") == "RecallBoxConfirmPopup");

@@ -1,27 +1,28 @@
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
 using System.Windows.Threading;
 using WitchDrawer.PluginSdk;
+using WitchDrawer.Widgets;
 
 namespace WitchDrawer.Clock;
 
 public sealed class ClockPlugin : IWidgetPlugin
 {
     private readonly DispatcherTimer _timer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
-    private readonly TextBlock _time = Text(64, "TextPrimaryBrush", FontWeights.Light);
-    private readonly TextBlock _seconds = Text(25, "AccentBrush", FontWeights.SemiBold);
-    private readonly TextBlock _period = Text(11, "TextMutedBrush");
-    private readonly TextBlock _weekday = Text(12, "TextMutedBrush");
-    private readonly TextBlock _date = Text(12, "TextMutedBrush");
-    private readonly TextBlock _elapsed = Text(11, "TextMutedBrush");
-    private readonly Border _progress = new() { Height = 3, CornerRadius = new CornerRadius(1.5), HorizontalAlignment = HorizontalAlignment.Left };
-    private readonly Grid _calendar = new() { Margin = new Thickness(0, 2, 0, 10) };
+    private readonly TextBlock _time = WidgetLayout.Text(46, FontWeights.SemiBold);
+    private readonly TextBlock _seconds = WidgetLayout.Text(22, FontWeights.SemiBold);
+    private readonly TextBlock _period = WidgetLayout.Text(12, FontWeights.SemiBold, "AccentBrush");
+    private readonly TextBlock _weekday = WidgetLayout.Text(14, FontWeights.SemiBold, "AccentBrush");
+    private readonly TextBlock _date = WidgetLayout.Text(14, FontWeights.SemiBold);
+    private readonly StackPanel _calendar = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(2, 0, 0, 0) };
+    private readonly MetricRing _day = new("DayProgress");
     private WidgetContext? _context;
     private bool _showSeconds = true;
     private bool _use24Hours = true;
     private bool _showDate = true;
+    private DateTime _lastMinute;
+    private CultureInfo? _lastCulture;
 
     public FrameworkElement CreateView(WidgetContext context)
     {
@@ -29,65 +30,57 @@ public sealed class ClockPlugin : IWidgetPlugin
         _showSeconds = context.Settings.GetValueOrDefault("showSeconds") != "false";
         _use24Hours = context.Settings.GetValueOrDefault("use24Hours") != "false";
         _showDate = context.Settings.GetValueOrDefault("showDate") != "false";
-        var panel = new StackPanel { Width = 280, Margin = new Thickness(4, 0, 4, 3) };
-        _date.HorizontalAlignment = HorizontalAlignment.Right;
-        _calendar.Children.Add(_weekday);
+        // The time can use the gutter. Keep today's ring aligned with the memory ring.
+        var face = new StackPanel { Width = WidgetLayout.ColumnWidth + WidgetLayout.Gap, VerticalAlignment = VerticalAlignment.Center };
+        _day.Margin = new Thickness((WidgetLayout.ColumnWidth - MetricRing.Diameter) / 2, 0, 0, 0);
+        _weekday.Margin = new Thickness(9, 0, 0, 0);
         _calendar.Children.Add(_date);
+        _calendar.Children.Add(_weekday);
+        face.Children.Add(_calendar);
 
-        var timeRow = new Grid { Height = 78, Margin = new Thickness(0, 0, 0, 4) };
+        var timeRow = new StackPanel { Orientation = Orientation.Horizontal };
         _time.Name = "ClockTime";
-        _time.FontFamily = new FontFamily("Segoe UI Variable Display, Segoe UI");
-        _time.LineHeight = 72;
-        _time.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
-        _time.VerticalAlignment = VerticalAlignment.Top;
-        timeRow.Children.Add(_time);
-        var suffix = new StackPanel { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 11, 0, 0) };
         _seconds.Name = "ClockSeconds";
-        suffix.Children.Add(_seconds);
-        suffix.Children.Add(_period);
-        timeRow.Children.Add(suffix);
-        panel.Children.Add(timeRow);
-        panel.Children.Add(_calendar);
-
-        var track = new Border { Height = 3, CornerRadius = new CornerRadius(1.5) };
-        track.SetResourceReference(Border.BackgroundProperty, "BorderBrushSoft");
-        _progress.SetResourceReference(Border.BackgroundProperty, "AccentBrush");
-        track.Child = _progress;
-        panel.Children.Add(track);
-        _elapsed.Margin = new Thickness(0, 10, 0, 0);
-        panel.Children.Add(_elapsed);
+        _seconds.Opacity = 0.7;
+        timeRow.Children.Add(_time);
+        timeRow.Children.Add(new StackPanel
+        {
+            VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(3, 0, 0, 7),
+            Children = { _period, _seconds }
+        });
+        face.Children.Add(timeRow);
+        var panel = WidgetLayout.Row(face, _day);
         Update();
         _timer.Tick += OnTick;
         _timer.Start();
         return panel;
     }
 
-    private static TextBlock Text(double size, string brush, FontWeight? weight = null)
-    {
-        var text = new TextBlock { FontSize = size, FontWeight = weight ?? FontWeights.Normal };
-        text.SetResourceReference(TextBlock.ForegroundProperty, brush);
-        return text;
-    }
+    private void OnTick(object? sender, EventArgs e) => Update(force: false);
 
-    private void OnTick(object? sender, EventArgs e) => Update();
-    private void Update()
+    private void Update(bool force = true)
     {
         var now = DateTime.Now;
         var culture = _context?.Culture ?? CultureInfo.CurrentCulture;
+        if (_showSeconds) SetText(_seconds, now.ToString(":ss", culture));
+        var minute = now.Date.AddMinutes(Math.Floor(now.TimeOfDay.TotalMinutes));
+        if (!force && minute == _lastMinute && culture.Equals(_lastCulture)) return;
+        _lastMinute = minute;
+        _lastCulture = culture;
         SetText(_time, now.ToString(_use24Hours ? "HH:mm" : "hh:mm", culture));
-        SetText(_seconds, now.ToString(":ss", culture));
         _seconds.Visibility = _showSeconds ? Visibility.Visible : Visibility.Collapsed;
         SetText(_period, _use24Hours ? "" : now.ToString("tt", culture));
         _period.Visibility = _use24Hours ? Visibility.Collapsed : Visibility.Visible;
-        SetText(_weekday, now.ToString("dddd", culture));
-        SetText(_date, now.ToString("d", culture));
-        _calendar.Visibility = _showDate ? Visibility.Visible : Visibility.Collapsed;
-        var fraction = now.TimeOfDay.TotalMinutes / (24 * 60);
-        // Minute precision avoids an extra layout change every second.
-        var width = 280 * Math.Floor(now.TimeOfDay.TotalMinutes) / (24 * 60);
-        if (_progress.Width != width) _progress.Width = width;
         var chinese = culture.Name.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
-        SetText(_elapsed, chinese ? $"今天已过 {fraction.ToString("P0", culture)}" : $"{fraction.ToString("P0", culture)} of the day");
+        SetText(_date, now.ToString(chinese ? "M月d日" : "MMM d", culture));
+        SetText(_weekday, now.ToString(chinese ? "dddd" : "ddd", culture));
+        _calendar.Visibility = _showDate ? Visibility.Visible : Visibility.Collapsed;
+        _calendar.ToolTip = now.ToString("D", culture);
+
+        var fraction = minute.TimeOfDay.TotalDays;
+        _day.SetProgress(fraction);
+        SetText(_day.Label, chinese ? "今日" : "Today");
+        SetText(_day.Value, fraction.ToString("P0", culture));
     }
 
     private static void SetText(TextBlock control, string text) { if (control.Text != text) control.Text = text; }

@@ -30,22 +30,11 @@ public partial class DesktopBoxWindow
 
         SelectCoverTile(tile);
         _suppressDrawerItemClick = false;
-        _dragStartPoint = e.GetPosition(this);
-        _dragStartItem = tile.Item;
+        _selection.BeginDrag(e.GetPosition(this), tile.Item);
     }
 
-    private void SelectCoverTile(DrawerCoverTileViewModel selectedTile)
-    {
-        foreach (var coverTile in ViewModel.DrawerCoverTiles)
-        {
-            coverTile.IsSelected = ReferenceEquals(coverTile, selectedTile);
-        }
-
-        // 与网格选中互斥：任何时刻全局只有一个选中项。
-        IconList.SelectedItem = null;
-        FileList.SelectedItem = null;
-        _keyboardDeleteTarget = selectedTile.Item;
-    }
+    private void SelectCoverTile(DrawerCoverTileViewModel tile)
+        => _selection.SelectCover(ViewModel.DrawerCoverTiles, tile, IconList, FileList);
 
     private void OnDrawerSecondaryIconPreviewMouseLeftButtonDown(
         object sender,
@@ -57,8 +46,7 @@ public partial class DesktopBoxWindow
         }
 
         _suppressDrawerItemClick = false;
-        _dragStartPoint = e.GetPosition(DrawerSecondaryPopupRoot);
-        _dragStartItem = item;
+        _selection.BeginDrag(e.GetPosition(DrawerSecondaryPopupRoot), item);
     }
 
     private async void OnDrawerSecondaryItemClick(object sender, RoutedEventArgs e)
@@ -95,15 +83,7 @@ public partial class DesktopBoxWindow
     }
 
     private void ClearItemSelection()
-    {
-        IconList.SelectedItem = null;
-        FileList.SelectedItem = null;
-        _keyboardDeleteTarget = null;
-        foreach (var coverTile in ViewModel.DrawerCoverTiles)
-        {
-            coverTile.IsSelected = false;
-        }
-    }
+        => _selection.SelectCover(ViewModel.DrawerCoverTiles, null, IconList, FileList);
 
     private void OnWindowPreviewMouseDown(object sender, MouseButtonEventArgs e)
     {
@@ -119,7 +99,7 @@ public partial class DesktopBoxWindow
     private async void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (ViewModel.IsTodoBox) return;
-        var selectedItem = ActiveItemsList.SelectedItem as DrawerItemViewModel ?? _keyboardDeleteTarget;
+        var selectedItem = ActiveItemsList.SelectedItem as DrawerItemViewModel ?? _selection.KeyboardTarget;
         var action = GetFileKeyboardAction(e.Key, Keyboard.Modifiers);
         if (action is not null)
         {
@@ -140,7 +120,7 @@ public partial class DesktopBoxWindow
         }
 
         var itemList = ActiveItemsList;
-        var item = itemList.SelectedItem as DrawerItemViewModel ?? _keyboardDeleteTarget;
+        var item = itemList.SelectedItem as DrawerItemViewModel ?? _selection.KeyboardTarget;
         if (item is null || !ViewModel.Items.Contains(item))
         {
             return;
@@ -148,7 +128,7 @@ public partial class DesktopBoxWindow
 
         e.Handled = true;
         await ViewModel.DeleteItemCommand.ExecuteAsync(item);
-        _keyboardDeleteTarget = null;
+        _selection.KeyboardTarget = null;
         itemList.Focus();
     }
 
@@ -156,7 +136,7 @@ public partial class DesktopBoxWindow
     {
         if (sender is ListBox listBox)
         {
-            _keyboardDeleteTarget = listBox.SelectedItem as DrawerItemViewModel;
+            _selection.KeyboardTarget = listBox.SelectedItem as DrawerItemViewModel;
         }
     }
 
@@ -179,16 +159,10 @@ public partial class DesktopBoxWindow
             return;
         }
 
-        ActiveItemsList.SelectedItem = item;
-        _keyboardDeleteTarget = item;
-        ActiveItemsList.Focus();
+        _selection.SelectItem(ActiveItemsList, item);
     }
 
-    private void ClearPendingIconDrag()
-    {
-        _dragStartPoint = null;
-        _dragStartItem = null;
-    }
+    private void ClearPendingIconDrag() => _selection.CancelDrag();
 
     private async void OnItemsMouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
@@ -242,7 +216,7 @@ public partial class DesktopBoxWindow
 
         e.Handled = true;
         ClearItemSelection();
-        _keyboardDeleteTarget = item;
+        _selection.KeyboardTarget = item;
         ClearPendingIconDrag();
         _ = ShowFileContextMenuAsync(item);
     }

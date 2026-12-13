@@ -15,7 +15,7 @@ public sealed partial class DesktopBoxViewModel
         try
         {
             var result = await _drawerService.RenameItemAsync(BoxId, item.Id, name);
-            await LoadAsync();
+            await RefreshAfterCommitAsync();
             StatusText = IsMappingBox ? Strings.Format("RenamedReference", result.DisplayName) : Strings.Format("Renamed", result.DisplayName);
         }
         finally { IsBusy = false; }
@@ -51,7 +51,7 @@ public sealed partial class DesktopBoxViewModel
                     failures.Add(exception.Message);
                 }
             }
-            await LoadAsync();
+            await RefreshAfterCommitAsync();
             var operation = IsMappingBox ? Strings.Get("Referenced") : Strings.Get("Copy");
             var result = failures.Count == 0
                 ? Strings.Format("Items2", operation, succeeded)

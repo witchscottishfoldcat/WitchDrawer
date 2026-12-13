@@ -86,52 +86,44 @@ public sealed partial class DesktopBoxManager
 
             var restoredCount = 0;
             var missingCount = 0;
-            _isAdjustingPosition = true;
-            try
+            foreach (var position in positions)
             {
-                foreach (var position in positions)
+                if (!_windows.TryGetValue(position.BoxId, out var window))
                 {
-                    if (!_windows.TryGetValue(position.BoxId, out var window))
-                    {
-                        missingCount++;
-                        continue;
-                    }
-
-                    if (position.IsPhysicalPixels)
-                    {
-                        window.RememberPreferredWindowOriginPixels(new Point(position.Left, position.Top));
-                        window.MoveWindowOriginPixels(position.Left, position.Top);
-                    }
-                    else
-                    {
-                        // Version 1 backups stored WPF DIPs without monitor identity.
-                        // Keep the legacy interpretation for one-time migration.
-                        window.Left = position.Left;
-                        window.Top = position.Top;
-                        window.RememberCurrentDisplayPosition();
-                    }
-                    window.ResyncSizeToContent();
-                    window.UpdateLayout();
-
-                    var bounds = window.GetVisibleBoundsPixels();
-                    var workArea = window.GetWorkAreaPixels();
-                    if (bounds.Width > 0 && bounds.Height > 0 && !workArea.IsEmpty)
-                    {
-                        var origin = CalculateClampedVisibleOrigin(bounds, workArea);
-                        window.MoveToVisibleOriginPixels(origin.X, origin.Y);
-                    }
-
-                    if (window.IsVisible)
-                    {
-                        window.QueueSendToBottom();
-                    }
-
-                    restoredCount++;
+                    missingCount++;
+                    continue;
                 }
-            }
-            finally
-            {
-                _isAdjustingPosition = false;
+
+                if (position.IsPhysicalPixels)
+                {
+                    window.RememberPreferredWindowOriginPixels(new Point(position.Left, position.Top));
+                    window.MoveWindowOriginPixels(position.Left, position.Top);
+                }
+                else
+                {
+                    // Version 1 backups stored WPF DIPs without monitor identity.
+                    // Keep the legacy interpretation for one-time migration.
+                    window.Left = position.Left;
+                    window.Top = position.Top;
+                    window.RememberCurrentDisplayPosition();
+                }
+                window.ResyncSizeToContent();
+                window.UpdateLayout();
+
+                var bounds = window.GetVisibleBoundsPixels();
+                var workArea = window.GetWorkAreaPixels();
+                if (bounds.Width > 0 && bounds.Height > 0 && !workArea.IsEmpty)
+                {
+                    var origin = CalculateClampedVisibleOrigin(bounds, workArea);
+                    window.MoveToVisibleOriginPixels(origin.X, origin.Y);
+                }
+
+                if (window.IsVisible)
+                {
+                    window.QueueSendToBottom();
+                }
+
+                restoredCount++;
             }
 
             await SaveAllPositionsAsync();
@@ -201,15 +193,7 @@ public sealed partial class DesktopBoxManager
             }
 
             var origin = CalculateCenteredVisibleOrigin(bounds.Size, workArea);
-            _isAdjustingPosition = true;
-            try
-            {
-                window.MoveToVisibleOriginPixels(origin.X, origin.Y);
-            }
-            finally
-            {
-                _isAdjustingPosition = false;
-            }
+            window.MoveToVisibleOriginPixels(origin.X, origin.Y);
 
             window.QueueSendToBottom();
             window.RememberCurrentDisplayPosition();
@@ -231,9 +215,11 @@ public sealed partial class DesktopBoxManager
     /// 工作区钳制过（分辨率/显示器变化导致多个盒子挤到同一边缘）。原样还原的
     /// 盒子返回 <see langword="false"/>——保持用户摆好的相对关系，哪怕彼此重叠。
     /// </summary>
-    private async Task<bool> PlaceWindowAsync(DesktopBoxWindow window, Guid boxId, int fallbackIndex)
+    private async Task<bool> PlaceWindowAsync(DesktopBoxWindow window, Guid boxId, int fallbackIndex,
+        StartupSettingsSnapshot? startupSnapshot)
     {
-        var savedPosition = await _drawerService.GetSettingAsync(BoxPositionSettingPrefix + boxId.ToString("N"));
+        var key = BoxPositionSettingPrefix + boxId.ToString("N");
+        var savedPosition = startupSnapshot is null ? await _drawerService.GetSettingAsync(key) : startupSnapshot.Get(key);
         if (TryParseStoredPosition(savedPosition, out var left, out var top, out var isPhysicalPixels))
         {
             if (isPhysicalPixels)

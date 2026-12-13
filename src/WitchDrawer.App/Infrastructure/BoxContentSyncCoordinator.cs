@@ -5,13 +5,20 @@ namespace WitchDrawer.App.Infrastructure;
 
 public sealed record BoxRefreshRequest(IReadOnlyList<Guid>? BoxIds, bool PresentationOnly = false)
 {
+    // Unversioned requests (manual refresh or layout changes) must never be skipped.
+    internal long? Revision { get; init; }
+
     public static BoxRefreshRequest All { get; } = new(BoxIds: null);
     public bool Affects(Guid boxId) => BoxIds is null || BoxIds.Contains(boxId);
 
     public BoxRefreshRequest Merge(BoxRefreshRequest other)
         => new(BoxIds is null || other.BoxIds is null
                 ? null : BoxIds.Concat(other.BoxIds).Distinct().ToArray(),
-            PresentationOnly && other.PresentationOnly);
+            PresentationOnly && other.PresentationOnly)
+        {
+            Revision = Revision.HasValue && other.Revision.HasValue
+                ? Math.Max(Revision.Value, other.Revision.Value) : null
+        };
 }
 
 public sealed class BoxesChangedEventArgs(Guid? boxId = null, bool presentationOnly = false) : EventArgs
@@ -55,7 +62,7 @@ public sealed class BoxContentSyncCoordinator : IDisposable
     }
 
     private void OnContentChanged(object? sender, BoxContentChangedEventArgs e)
-        => Request(new(e.BoxIds));
+        => Request(new(e.BoxIds) { Revision = e.Revision });
 
     public void Request(BoxRefreshRequest request)
     {

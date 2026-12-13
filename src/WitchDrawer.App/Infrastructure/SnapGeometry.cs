@@ -3,8 +3,7 @@ using System.Windows;
 namespace WitchDrawer.App.Infrastructure;
 
 /// <summary>
-/// 吸附对齐的纯几何计算：输入拖动盒与其他盒的可视矩形，输出吸附目标与辅助线区间。
-/// 无任何 UI 副作用，10 分支匹配逻辑与原 PerformSnappingAndAlignment 内联实现逐字一致。
+/// 根据拖动窗口和其他桌面窗口的可视矩形计算吸附位置与辅助线区间，单位为物理像素。
 /// </summary>
 internal readonly record struct SnapAlignment(
     double? SnappedVisibleLeft,
@@ -22,121 +21,69 @@ internal static class SnapGeometry
         Rect draggedBounds,
         IReadOnlyList<Rect> otherBounds,
         double snapThreshold,
-        double visualGap)
+        double visualGap,
+        SnapAlignment previous = default)
     {
-        double currentLeft = draggedBounds.Left;
-        double currentTop = draggedBounds.Top;
-        double width = draggedBounds.Width;
-        double height = draggedBounds.Height;
-        double rightA = draggedBounds.Right;
-        double bottomA = draggedBounds.Bottom;
-        double hCenterA = currentLeft + width / 2.0;
-        double vCenterA = currentTop + height / 2.0;
-        double? bestSnappedVisibleLeft = null;
-        double? bestSnappedVisibleTop = null;
+        var x = new AxisMatch(draggedBounds.Left, draggedBounds.Width, snapThreshold, visualGap,
+            previous.SnappedVisibleLeft, previous.VerticalGuideX);
+        var y = new AxisMatch(draggedBounds.Top, draggedBounds.Height, snapThreshold, visualGap,
+            previous.SnappedVisibleTop, previous.HorizontalGuideY);
 
-        double? verticalGuideX = null;
-        double verticalGuideYMin = double.MaxValue;
-        double verticalGuideYMax = double.MinValue;
-
-        double? horizontalGuideY = null;
-        double horizontalGuideXMin = double.MaxValue;
-        double horizontalGuideXMax = double.MinValue;
-
-        foreach (var boundsB in otherBounds)
+        for (var index = 0; index < otherBounds.Count; index++)
         {
-            double leftB = boundsB.Left;
-            double topB = boundsB.Top;
-            double widthB = boundsB.Width;
-            double heightB = boundsB.Height;
-            double rightB = boundsB.Right;
-            double bottomB = boundsB.Bottom;
-            double hCenterB = leftB + widthB / 2.0;
-            double vCenterB = topB + heightB / 2.0;
-
-            // 1. Vertical snapping
-            if (Math.Abs(currentLeft - leftB) <= snapThreshold)
-            {
-                bestSnappedVisibleLeft = leftB;
-                verticalGuideX = leftB;
-                verticalGuideYMin = Math.Min(verticalGuideYMin, Math.Min(currentTop, topB));
-                verticalGuideYMax = Math.Max(verticalGuideYMax, Math.Max(bottomA, bottomB));
-            }
-            else if (Math.Abs(rightA - rightB) <= snapThreshold)
-            {
-                bestSnappedVisibleLeft = rightB - width;
-                verticalGuideX = rightB;
-                verticalGuideYMin = Math.Min(verticalGuideYMin, Math.Min(currentTop, topB));
-                verticalGuideYMax = Math.Max(verticalGuideYMax, Math.Max(bottomA, bottomB));
-            }
-            else if (Math.Abs(currentLeft - (rightB + visualGap)) <= snapThreshold)
-            {
-                bestSnappedVisibleLeft = rightB + visualGap;
-                verticalGuideX = rightB + visualGap / 2.0;
-                verticalGuideYMin = Math.Min(verticalGuideYMin, Math.Min(currentTop, topB));
-                verticalGuideYMax = Math.Max(verticalGuideYMax, Math.Max(bottomA, bottomB));
-            }
-            else if (Math.Abs(rightA - (leftB - visualGap)) <= snapThreshold)
-            {
-                bestSnappedVisibleLeft = leftB - visualGap - width;
-                verticalGuideX = leftB - visualGap / 2.0;
-                verticalGuideYMin = Math.Min(verticalGuideYMin, Math.Min(currentTop, topB));
-                verticalGuideYMax = Math.Max(verticalGuideYMax, Math.Max(bottomA, bottomB));
-            }
-            else if (Math.Abs(hCenterA - hCenterB) <= snapThreshold)
-            {
-                bestSnappedVisibleLeft = hCenterB - width / 2.0;
-                verticalGuideX = hCenterB;
-                verticalGuideYMin = Math.Min(verticalGuideYMin, Math.Min(currentTop, topB));
-                verticalGuideYMax = Math.Max(verticalGuideYMax, Math.Max(bottomA, bottomB));
-            }
-
-            // 2. Horizontal snapping
-            if (Math.Abs(currentTop - topB) <= snapThreshold)
-            {
-                bestSnappedVisibleTop = topB;
-                horizontalGuideY = topB;
-                horizontalGuideXMin = Math.Min(horizontalGuideXMin, Math.Min(currentLeft, leftB));
-                horizontalGuideXMax = Math.Max(horizontalGuideXMax, Math.Max(rightA, rightB));
-            }
-            else if (Math.Abs(bottomA - bottomB) <= snapThreshold)
-            {
-                bestSnappedVisibleTop = bottomB - height;
-                horizontalGuideY = bottomB;
-                horizontalGuideXMin = Math.Min(horizontalGuideXMin, Math.Min(currentLeft, leftB));
-                horizontalGuideXMax = Math.Max(horizontalGuideXMax, Math.Max(rightA, rightB));
-            }
-            else if (Math.Abs(currentTop - (bottomB + visualGap)) <= snapThreshold)
-            {
-                bestSnappedVisibleTop = bottomB + visualGap;
-                horizontalGuideY = bottomB + visualGap / 2.0;
-                horizontalGuideXMin = Math.Min(horizontalGuideXMin, Math.Min(currentLeft, leftB));
-                horizontalGuideXMax = Math.Max(horizontalGuideXMax, Math.Max(rightA, rightB));
-            }
-            else if (Math.Abs(bottomA - (topB - visualGap)) <= snapThreshold)
-            {
-                bestSnappedVisibleTop = topB - visualGap - height;
-                horizontalGuideY = topB - visualGap / 2.0;
-                horizontalGuideXMin = Math.Min(horizontalGuideXMin, Math.Min(currentLeft, leftB));
-                horizontalGuideXMax = Math.Max(horizontalGuideXMax, Math.Max(rightA, rightB));
-            }
-            else if (Math.Abs(vCenterA - vCenterB) <= snapThreshold)
-            {
-                bestSnappedVisibleTop = vCenterB - height / 2.0;
-                horizontalGuideY = vCenterB;
-                horizontalGuideXMin = Math.Min(horizontalGuideXMin, Math.Min(currentLeft, leftB));
-                horizontalGuideXMax = Math.Max(horizontalGuideXMax, Math.Max(rightA, rightB));
-            }
+            var other = otherBounds[index];
+            if (other.IsEmpty) continue;
+            x.Consider(other.Left, other.Right, other.Top, other.Bottom);
+            y.Consider(other.Top, other.Bottom, other.Left, other.Right);
         }
 
-        return new SnapAlignment(
-            bestSnappedVisibleLeft,
-            bestSnappedVisibleTop,
-            verticalGuideX,
-            verticalGuideYMin,
-            verticalGuideYMax,
-            horizontalGuideY,
-            horizontalGuideXMin,
-            horizontalGuideXMax);
+        var left = x.Origin ?? draggedBounds.Left;
+        var top = y.Origin ?? draggedBounds.Top;
+        return new SnapAlignment(x.Origin, y.Origin,
+            x.Guide, Math.Min(top, x.Min), Math.Max(top + draggedBounds.Height, x.Max),
+            y.Guide, Math.Min(left, y.Min), Math.Max(left + draggedBounds.Width, y.Max));
+    }
+
+    private struct AxisMatch(double start, double size, double threshold, double gap,
+        double? previousOrigin, double? previousGuide)
+    {
+        public double? Origin;
+        public double? Guide;
+        public double Min;
+        public double Max;
+        private double _score = double.PositiveInfinity;
+
+        public void Consider(double near, double far, double min, double max)
+        {
+            Match(near, near, min, max);
+            Match(far - size, far, min, max);
+            Match(far + gap, far + gap / 2, min, max);
+            Match(near - gap - size, near - gap / 2, min, max);
+            var center = (near + far) / 2;
+            Match(center - size / 2, center, min, max);
+        }
+
+        private void Match(double origin, double guide, double min, double max)
+        {
+            var distance = Math.Abs(start - origin);
+            if (distance > threshold) return;
+            if (origin == Origin && guide == Guide)
+            {
+                Min = Math.Min(Min, min);
+                Max = Math.Max(Max, max);
+                return;
+            }
+
+            // Prefer the current line by up to two DIPs, but always honour exact alignment.
+            var score = distance == 0 ? -1 :
+                origin == previousOrigin && guide == previousGuide ? Math.Max(0, distance - threshold / 5) : distance;
+            if (score > _score || (score == _score && (origin > Origin || (origin == Origin && guide > Guide))))
+                return;
+            _score = score;
+            Origin = origin;
+            Guide = guide;
+            Min = min;
+            Max = max;
+        }
     }
 }

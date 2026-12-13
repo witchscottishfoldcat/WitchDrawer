@@ -109,7 +109,7 @@ public sealed class WidgetThemeTests
     });
 
     [Fact]
-    public Task SavedSizeRestoresAndContentsScaleFromTop() => WithThemeAsync(() =>
+    public Task SavedSizeFitsOriginalAspectAndScalesPaddingWithContent() => WithThemeAsync(() =>
     {
         var view = new Border { Width = 280, Height = 100 };
         var window = new WidgetWindow(new InstalledPlugin
@@ -119,14 +119,14 @@ public sealed class WidgetThemeTests
         try
         {
             Assert.Equal(SizeToContent.Manual, window.SizeToContent);
-            Assert.Equal(480, window.Width);
-            Assert.Equal(240, window.Height);
+            Assert.Equal(480, window.Width, 6);
+            Assert.Equal(480 * 124d / 318, window.Height, 6);
             var root = Assert.IsType<Border>(window.Content);
             root.Measure(new Size(480, 240)); root.Arrange(new Rect(0, 0, 480, 240)); root.UpdateLayout();
-            var scaled = Assert.IsType<Viewbox>(VisualTreeHelper.GetParent(VisualTreeHelper.GetParent(view)));
+            var scaled = Assert.IsType<Viewbox>(VisualTreeHelper.GetParent(VisualTreeHelper.GetParent(view.Parent)));
             var grown = view.TransformToAncestor(scaled).TransformBounds(new Rect(view.RenderSize));
             Assert.True(grown.Width > 280);
-            Assert.Equal(VerticalAlignment.Top, scaled.VerticalAlignment);
+            Assert.Equal(VerticalAlignment.Center, scaled.VerticalAlignment);
             root.Measure(new Size(240, 130)); root.Arrange(new Rect(0, 0, 240, 130)); root.UpdateLayout();
             var shrunk = view.TransformToAncestor(scaled).TransformBounds(new Rect(view.RenderSize));
             Assert.True(shrunk.Width < 280);

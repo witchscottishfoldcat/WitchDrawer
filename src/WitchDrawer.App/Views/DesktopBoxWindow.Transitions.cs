@@ -22,7 +22,7 @@ public partial class DesktopBoxWindow
         }
 
         CancelHoverRollUpTimers();
-        _isHoverExpandedFromRollUp = false;
+        _hover.Reset();
         await TransitionRollUpStateAsync(!ViewModel.IsRolledUp, persist: true);
     }
 
@@ -138,12 +138,12 @@ public partial class DesktopBoxWindow
 
     private void RestorePersistedRollUpStateWithoutAnimation()
     {
-        if (!_isHoverExpandedFromRollUp)
+        if (!_hover.IsExpanded)
         {
             return;
         }
 
-        _isHoverExpandedFromRollUp = false;
+        _hover.Reset();
         if (_isRollTransitioning)
         {
             _restoreRolledUpAfterTransition = true;

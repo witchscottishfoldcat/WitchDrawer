@@ -13,7 +13,7 @@ public sealed class SettingsToggleTemplateTests
     [Fact]
     public void SettingsBinaryActions_UseBoundToggleButtons()
     {
-        var document = XDocument.Load(GetMainWindowXamlPath());
+        var document = XDocument.Load(GetSettingsPageXamlPath());
         var styles = XDocument.Load(GetSettingsCardStylesXamlPath());
         var style = Assert.Single(
             styles.Descendants(PresentationNamespace + "Style"),
@@ -32,7 +32,7 @@ public sealed class SettingsToggleTemplateTests
             (string?)element.Attribute("Command") == "{Binding Settings.ToggleDesktopDoubleClickCommand}");
     }
 
-    private static string GetMainWindowXamlPath() =>
+    private static string GetSettingsPageXamlPath() =>
         Path.GetFullPath(
             Path.Combine(
                 AppContext.BaseDirectory,
@@ -43,7 +43,8 @@ public sealed class SettingsToggleTemplateTests
                 "..",
                 "src",
                 "WitchDrawer.App",
-                "MainWindow.xaml"));
+                "Views",
+                "SettingsPageView.xaml"));
 
     private static string GetSettingsCardStylesXamlPath() =>
         Path.GetFullPath(

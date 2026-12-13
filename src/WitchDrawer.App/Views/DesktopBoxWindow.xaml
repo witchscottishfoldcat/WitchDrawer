@@ -4,6 +4,7 @@
         xmlns:loc="clr-namespace:WitchDrawer.App.Localization"
         xmlns:controls="clr-namespace:WitchDrawer.App.Controls"
         xmlns:infrastructure="clr-namespace:WitchDrawer.App.Infrastructure"
+        xmlns:views="clr-namespace:WitchDrawer.App.Views"
         Title="{Binding Name}"
         Icon="/Assets/app.png"
         SizeToContent="WidthAndHeight"
@@ -53,8 +54,7 @@
     <Window.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
-                <ResourceDictionary Source="/WitchDrawer.App;component/Views/Styles/DesktopBoxSelectionStyles.xaml" />
-                <ResourceDictionary Source="/WitchDrawer.App;component/Views/Styles/DesktopBoxControlStyles.xaml" />
+                <infrastructure:DesktopBoxResources />
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
     </Window.Resources>
@@ -94,9 +94,8 @@
 
             <!-- 独立透明层：收纳盒外壳背景。自动隐藏时仅此层随 AutoHideBoxOpacity 透明，
                  与内容（图标/文字）及标题的透明相互独立、不叠加。
-                 阴影挂在此层：元素 Opacity 同时作用于其 Effect，盒子隐藏时阴影一并淡出，
-                 避免"盒身已透明、阴影仍完整悬浮"。 -->
-            <Border x:Name="BoxSurface"
+                 背景和阴影一起淡出，不对整个窗口应用模糊效果。 -->
+            <controls:SurfaceBorder x:Name="BoxSurface"
                     Grid.RowSpan="2"
                     Background="{DynamicResource GlassSurfaceBrush}"
                     IsHitTestVisible="False"
@@ -104,11 +103,6 @@
                 <Border.Style>
                     <Style TargetType="Border">
                         <Setter Property="CornerRadius" Value="{Binding BoxSurfaceRadius, Source={x:Static infrastructure:AppThemeManager.DesktopCorners}, Mode=OneWay}" />
-                        <Setter Property="Effect">
-                            <Setter.Value>
-                                <DropShadowEffect BlurRadius="12" Color="#000000" Opacity="0.16" ShadowDepth="2" Direction="270" />
-                            </Setter.Value>
-                        </Setter>
                         <Style.Triggers>
                             <DataTrigger Binding="{Binding IsPixelStyle}" Value="True">
                                 <Setter Property="CornerRadius" Value="{Binding BoxPixelSurfaceRadius, Source={x:Static infrastructure:AppThemeManager.DesktopCorners}, Mode=OneWay}" />
@@ -119,7 +113,7 @@
                         </Style.Triggers>
                     </Style>
                 </Border.Style>
-            </Border>
+            </controls:SurfaceBorder>
 
             <!-- 独立透明层：收纳盒描边（1px 玻璃描边）。自动隐藏时仅此层随 AutoHideBorderOpacity 透明，
                  与外壳背景、内容、标题的透明相互独立、不叠加。
@@ -385,6 +379,8 @@
 
             <!-- 主内容区: ListBox -->
             <ListBox x:Name="IconList"
+                     infrastructure:DesktopIconMetrics.IsPixelStyle="{Binding IsPixelStyle}"
+                     infrastructure:DesktopIconMetrics.Layout="{Binding LayoutSettings}"
                      Grid.Row="1"
                      Panel.ZIndex="1"
                      Margin="6,0,6,6"
@@ -415,6 +411,15 @@
                         <Setter Property="Visibility" Value="Visible" />
                         <Setter Property="Opacity" Value="{Binding AutoHideContentOpacity}" />
                         <Style.Triggers>
+                            <DataTrigger Binding="{Binding Type}" Value="Normal">
+                                <Setter Property="infrastructure:DesktopIconMetrics.CanHover" Value="True" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding Type}" Value="Mapping">
+                                <Setter Property="infrastructure:DesktopIconMetrics.CanHover" Value="True" />
+                            </DataTrigger>
+                            <Trigger Property="infrastructure:DesktopIconMetrics.IsPixelStyle" Value="True">
+                                <Setter Property="infrastructure:DesktopIconMetrics.CanHover" Value="True" />
+                            </Trigger>
                             <DataTrigger Binding="{Binding IsMappingListMode}" Value="True">
                                 <Setter Property="Visibility" Value="Collapsed" />
                             </DataTrigger>
@@ -443,9 +448,9 @@
                                     VerticalAlignment="Center">
                             <!-- 图标卡片背景 -->
                             <Border x:Name="IconBorder"
-                                    Width="{Binding DataContext.LayoutSettings.IconFrameSize, RelativeSource={RelativeSource AncestorType={x:Type ListBox}}}"
-                                    Height="{Binding DataContext.LayoutSettings.IconFrameSize, RelativeSource={RelativeSource AncestorType={x:Type ListBox}}}"
-                                    CornerRadius="{Binding DataContext.LayoutSettings.IconCornerRadius, RelativeSource={RelativeSource AncestorType={x:Type ListBox}}}"
+                                    Width="{DynamicResource Grid.IconFrameSize}"
+                                    Height="{DynamicResource Grid.IconFrameSize}"
+                                    CornerRadius="{DynamicResource Grid.IconCornerRadius}"
                                     Background="{DynamicResource DesktopIconFrameBrush}"
                                     BorderBrush="{DynamicResource DesktopIconFrameBorderBrush}"
                                     BorderThickness="1"
@@ -453,8 +458,8 @@
                                 <Grid>
                                     <Image x:Name="IconImage"
                                            infrastructure:DeferredIconLoad.IsEnabled="True"
-                                           Width="{Binding DataContext.LayoutSettings.IconSize, RelativeSource={RelativeSource AncestorType={x:Type ListBox}}}"
-                                           Height="{Binding DataContext.LayoutSettings.IconSize, RelativeSource={RelativeSource AncestorType={x:Type ListBox}}}"
+                                           Width="{DynamicResource Grid.IconSize}"
+                                           Height="{DynamicResource Grid.IconSize}"
                                            HorizontalAlignment="Center"
                                            VerticalAlignment="Center"
                                            Source="{Binding IconImage}"
@@ -467,7 +472,7 @@
                                     <TextBlock Text="{Binding FallbackIconText}"
                                                HorizontalAlignment="Center"
                                                VerticalAlignment="Center"
-                                               FontSize="{Binding DataContext.LayoutSettings.FallbackIconFontSize, RelativeSource={RelativeSource AncestorType={x:Type ListBox}}}"
+                                               FontSize="{DynamicResource Grid.FallbackIconFontSize}"
                                                FontWeight="Bold"
                                                Foreground="{DynamicResource AccentBrush}"
                                                Visibility="{Binding HasIcon, Converter={StaticResource InverseBooleanToVisibilityConverter}}" />
@@ -475,26 +480,27 @@
                             </Border>
                             <TextBlock Text="{Binding DisplayName}"
                                        Margin="1,1,1,0"
-                                       MaxHeight="{Binding DataContext.LayoutSettings.IconTextMaxHeight, RelativeSource={RelativeSource AncestorType={x:Type ListBox}}}"
+                                       MaxHeight="{DynamicResource Grid.IconTextMaxHeight}"
                                        HorizontalAlignment="Stretch"
                                        TextAlignment="Center"
-                                       TextWrapping="{Binding DataContext.LayoutSettings.IconTextWrapping, RelativeSource={RelativeSource AncestorType={x:Type ListBox}}}"
+                                       TextWrapping="{DynamicResource Grid.IconTextWrapping}"
                                        TextTrimming="CharacterEllipsis"
-                                       FontSize="{Binding DataContext.LayoutSettings.IconFontSize, RelativeSource={RelativeSource AncestorType={x:Type ListBox}}}"
+                                       FontSize="{DynamicResource Grid.IconFontSize}"
                                        Foreground="{DynamicResource TextPrimaryBrush}"
-                                       Visibility="{Binding DataContext.IsFileNameVisible, RelativeSource={RelativeSource AncestorType={x:Type ListBox}}, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                                       Visibility="{DynamicResource Grid.FileNameVisibility}" />
                         </StackPanel>
                         <DataTemplate.Triggers>
-                            <DataTrigger Binding="{Binding DataContext.IsPixelStyle, RelativeSource={RelativeSource AncestorType={x:Type ListBox}}}" Value="True">
+                            <Trigger SourceName="IconBorder" Property="infrastructure:DesktopIconMetrics.IsPixelStyle" Value="True">
                                 <Setter TargetName="IconBorder" Property="CornerRadius" Value="{Binding PixelIconRadius, Source={x:Static infrastructure:AppThemeManager.DesktopCorners}, Mode=OneWay}" />
                                 <Setter TargetName="IconImage" Property="RenderOptions.BitmapScalingMode" Value="NearestNeighbor" />
-                            </DataTrigger>
+                            </Trigger>
                         </DataTemplate.Triggers>
                     </DataTemplate>
                 </ListBox.ItemTemplate>
             </ListBox>
 
             <ListBox x:Name="FileList"
+                     ItemTemplate="{StaticResource MappingFileTemplate}"
                      Grid.Row="1"
                      Panel.ZIndex="1"
                       Width="{Binding MappingListWidth}"
@@ -563,48 +569,6 @@
                         </Setter>
                     </Style>
                 </ListBox.ItemContainerStyle>
-                <ListBox.ItemTemplate>
-                    <DataTemplate>
-                        <Grid ToolTip="{Binding HoverDisplayText}">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="{Binding DataContext.LayoutSettings.MappingListIconColumnWidth, RelativeSource={RelativeSource AncestorType={x:Type ListBox}}}" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <Grid Width="{Binding DataContext.LayoutSettings.MappingListIconFrameSize, RelativeSource={RelativeSource AncestorType={x:Type ListBox}}}"
-                                  Height="{Binding DataContext.LayoutSettings.MappingListIconFrameSize, RelativeSource={RelativeSource AncestorType={x:Type ListBox}}}"
-                                  HorizontalAlignment="Center"
-                                  VerticalAlignment="Center">
-                                <Image Source="{Binding IconImage}"
-                                       infrastructure:DeferredIconLoad.IsEnabled="True"
-                                       Width="{Binding DataContext.LayoutSettings.MappingListIconSize, RelativeSource={RelativeSource AncestorType={x:Type ListBox}}}"
-                                       Height="{Binding DataContext.LayoutSettings.MappingListIconSize, RelativeSource={RelativeSource AncestorType={x:Type ListBox}}}"
-                                       Stretch="Uniform"
-                                       RenderOptions.BitmapScalingMode="HighQuality"
-                                       UseLayoutRounding="True"
-                                       SnapsToDevicePixels="True"
-                                       Visibility="{Binding HasIcon, Converter={StaticResource BooleanToVisibilityConverter}}" />
-                                <Border Background="{DynamicResource AccentSoftBrush}"
-                                        CornerRadius="2"
-                                        Padding="2,1"
-                                        Visibility="{Binding HasIcon, Converter={StaticResource InverseBooleanToVisibilityConverter}}">
-                                    <TextBlock Text="{Binding FallbackIconText}"
-                                               Foreground="{DynamicResource AccentBrush}"
-                                               FontSize="{Binding DataContext.LayoutSettings.MappingListFallbackFontSize, RelativeSource={RelativeSource AncestorType={x:Type ListBox}}}"
-                                               FontWeight="Bold"
-                                               HorizontalAlignment="Center"
-                                               VerticalAlignment="Center"
-                                               TextTrimming="CharacterEllipsis" />
-                                </Border>
-                            </Grid>
-                            <TextBlock Grid.Column="1"
-                                       Text="{Binding DisplayName}"
-                                       Foreground="{DynamicResource TextPrimaryBrush}"
-                                       FontSize="{Binding DataContext.LayoutSettings.MappingListFontSize, RelativeSource={RelativeSource AncestorType={x:Type ListBox}}}"
-                                       VerticalAlignment="Center"
-                                       TextTrimming="CharacterEllipsis" />
-                        </Grid>
-                    </DataTemplate>
-                </ListBox.ItemTemplate>
             </ListBox>
 
             <controls:MappingListDropCanvas x:Name="MappingListDropOverlay"
@@ -649,389 +613,24 @@
             </Canvas>
 
             <!-- 待办收纳盒：与文件盒共用原生桌面浮窗外壳，但拥有独立的持久化内容。 -->
-            <Grid Grid.Row="1"
-                  x:Name="TodoPanel"
-                  Panel.ZIndex="3"
-                  Width="{Binding TodoPanelWidth}"
-                  Height="{Binding TodoPanelHeight}"
-                  MinWidth="220"
-                  MinHeight="190"
-                  MaxWidth="960"
-                  MaxHeight="720"
-                  Margin="8,4,8,10"
-                  HorizontalAlignment="Left"
-                  VerticalAlignment="Top">
-                <Grid.Style>
-                    <Style TargetType="{x:Type Grid}">
-                        <Setter Property="Visibility" Value="Collapsed" />
-                        <Setter Property="Opacity" Value="{Binding AutoHideContentOpacity}" />
+            <ContentControl x:Name="TodoHost" Focusable="False" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" Grid.Row="1" Panel.ZIndex="3"
+                              Visibility="{Binding IsTodoBox, Converter={StaticResource BooleanToVisibilityConverter}}">
+                <ContentControl.Resources>
+                    <DataTemplate x:Key="DesktopTodoTemplate">
+                        <views:DesktopTodoPanel />
+                    </DataTemplate>
+                </ContentControl.Resources>
+                <ContentControl.Style>
+                    <Style TargetType="ContentControl">
                         <Style.Triggers>
                             <DataTrigger Binding="{Binding IsTodoBox}" Value="True">
-                                <Setter Property="Visibility" Value="Visible" />
+                                <Setter Property="Content" Value="{Binding}" />
+                                <Setter Property="ContentTemplate" Value="{StaticResource DesktopTodoTemplate}" />
                             </DataTrigger>
                         </Style.Triggers>
                     </Style>
-                </Grid.Style>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="*" />
-                    <RowDefinition Height="Auto" />
-                </Grid.RowDefinitions>
-
-                <Grid Grid.Row="0" Margin="4,0,4,6">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Text="{loc:Text Remaining, Value={Binding TodoRemainingCount}}" TextTrimming="CharacterEllipsis"
-                               Foreground="{DynamicResource TextPrimaryBrush}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
-                    <StackPanel Grid.Column="1" Orientation="Horizontal">
-                        <controls:TodoSortButton Content="&#xE8CB;" FontFamily="Segoe Fluent Icons"
-                                                 Width="28" Height="26" Padding="0" FontSize="13"
-                                                 Style="{StaticResource TodoArchiveButtonStyle}"
-                                                 ToolTip="{loc:Text ChooseSortOrder}" AutomationProperties.Name="{loc:Text SortOrder}" />
-                        <ToggleButton x:Name="OnlyPendingToggle" Content="{loc:Text PendingTodosOnly}"
-                                      Cursor="Hand" Padding="7,3" FontSize="11" MinHeight="26"
-                                      AutomationProperties.Name="{loc:Text PendingTodosOnly}">
-                            <ToggleButton.Template>
-                                <ControlTemplate TargetType="ToggleButton">
-                                    <Border x:Name="Surface" Background="Transparent" CornerRadius="6" Padding="{TemplateBinding Padding}"
-                                            BorderBrush="Transparent" BorderThickness="1">
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <TextBlock Text="&#xE71C;" FontFamily="Segoe Fluent Icons" FontSize="10"
-                                                       VerticalAlignment="Center" Margin="0,0,4,0" />
-                                            <ContentPresenter />
-                                        </StackPanel>
-                                    </Border>
-                                    <ControlTemplate.Triggers>
-                                        <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter TargetName="Surface" Property="Background" Value="{DynamicResource HoverBrush}" />
-                                        </Trigger>
-                                        <Trigger Property="IsChecked" Value="True">
-                                            <Setter TargetName="Surface" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
-                                            <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
-                                        </Trigger>
-                                        <Trigger Property="IsKeyboardFocused" Value="True">
-                                            <Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
-                                        </Trigger>
-                                    </ControlTemplate.Triggers>
-                                </ControlTemplate>
-                            </ToggleButton.Template>
-                            <ToggleButton.Style>
-                                <Style TargetType="ToggleButton">
-                                    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
-                                </Style>
-                            </ToggleButton.Style>
-                        </ToggleButton>
-                        <Button Command="{Binding ArchiveCompletedTodosCommand}" Content="&#xE7B8;" FontFamily="Segoe Fluent Icons"
-                                Style="{StaticResource TodoArchiveButtonStyle}" Padding="0" Width="28" Height="26"
-                                Margin="3,0,0,0" Foreground="{DynamicResource TextMutedBrush}" FontSize="12"
-                                AutomationProperties.Name="{loc:Text ArchiveCompleted}"
-                                ToolTip="{loc:Text MoveAllCompletedTasksToTheArchive}" />
-                    </StackPanel>
-                </Grid>
-
-                <Border Grid.Row="1"
-                        Background="{DynamicResource GlassInnerBrush}"
-                        BorderBrush="{DynamicResource GlassStrokeBrush}"
-                        BorderThickness="1"
-                        CornerRadius="10"
-                        Padding="5"
-                        Margin="0,0,0,8">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBox x:Name="TodoTitleTextBox"
-                                 Text="{Binding NewTodoTitle, UpdateSourceTrigger=PropertyChanged}"
-                                 KeyDown="OnTodoTitleKeyDown"
-                                 PreviewMouseLeftButtonDown="OnTodoTitlePreviewMouseLeftButtonDown"
-                                 MaxLength="200"
-                                 Height="32"
-                                 Padding="8,0"
-                                 VerticalContentAlignment="Center"
-                                 Foreground="{DynamicResource TextPrimaryBrush}"
-                                 Background="Transparent"
-                                 BorderThickness="0"
-                                 FontSize="12.5"
-                                 AutomationProperties.Name="{loc:Text NewTaskText}"
-                                 ToolTip="{loc:Text EnterATaskAndPressEnterToAdd}" />
-                        <TextBlock Margin="9,0,0,0"
-                                   Text="{loc:Text AddATask}"
-                                   Foreground="{DynamicResource TextMutedBrush}"
-                                   FontSize="12"
-                                   VerticalAlignment="Center"
-                                   IsHitTestVisible="False">
-                            <TextBlock.Style>
-                                <Style TargetType="{x:Type TextBlock}">
-                                    <Setter Property="Visibility" Value="Collapsed" />
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding NewTodoTitle}" Value="">
-                                            <Setter Property="Visibility" Value="Visible" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </TextBlock.Style>
-                        </TextBlock>
-                        <Button Grid.Column="1"
-                                Content="+"
-                                Command="{Binding AddTodoCommand}"
-                                Width="32"
-                                Height="32"
-                                Padding="0"
-                                FontSize="18"
-                                FontWeight="SemiBold"
-                                Style="{StaticResource PrimaryButtonStyle}"
-                                AutomationProperties.Name="{loc:Text AddTask}"
-                                ToolTip="{loc:Text AddTask}" />
-                    </Grid>
-                </Border>
-
-                <Grid Grid.Row="2">
-                    <StackPanel HorizontalAlignment="Center"
-                                VerticalAlignment="Center"
-                                Visibility="{Binding Items.Count, ElementName=TodoList, Converter={StaticResource ZeroToVisibilityConverter}}">
-                        <TextBlock Text="✓"
-                                   HorizontalAlignment="Center"
-                                   Foreground="{DynamicResource AccentBrush}"
-                                   FontSize="24"
-                                   FontWeight="SemiBold" />
-                        <TextBlock
-                                   Margin="0,5,0,0"
-                                   Foreground="{DynamicResource TextMutedBrush}"
-                                   FontSize="12">
-                            <TextBlock.Style>
-                                <Style TargetType="TextBlock">
-                                    <Setter Property="Text" Value="{loc:Text NoTasksYet}" />
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding HasTodos}" Value="True">
-                                            <Setter Property="Text" Value="{loc:Text AllTasksCompleted}" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </TextBlock.Style>
-                        </TextBlock>
-                    </StackPanel>
-
-                    <ListBox x:Name="TodoList"
-                             Visibility="{Binding HasItems, RelativeSource={RelativeSource Self}, Converter={StaticResource BooleanToVisibilityConverter}}"
-                             ScrollViewer.CanContentScroll="True"
-                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                             ScrollViewer.VerticalScrollBarVisibility="Auto"
-                             VirtualizingPanel.IsVirtualizing="True"
-                             VirtualizingPanel.VirtualizationMode="Recycling"
-                             VirtualizingPanel.ScrollUnit="Pixel">
-                        <ListBox.Style>
-                            <Style TargetType="ListBox" BasedOn="{StaticResource {x:Type ListBox}}">
-                                <Setter Property="ItemsSource" Value="{Binding TodoItems}" />
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding IsChecked, ElementName=OnlyPendingToggle}" Value="True">
-                                        <Setter Property="ItemsSource" Value="{Binding PendingTodos}" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </ListBox.Style>
-                        <ListBox.Template>
-                            <ControlTemplate TargetType="{x:Type ListBox}">
-                                <Grid ClipToBounds="True">
-                                    <ScrollViewer x:Name="PART_TodoScrollViewer"
-                                                  Focusable="False"
-                                                  CanContentScroll="True"
-                                                  IsDeferredScrollingEnabled="False"
-                                                  PanningMode="VerticalOnly"
-                                                  ScrollChanged="OnTodoScrollChanged">
-                                        <ScrollViewer.Template>
-                                            <ControlTemplate TargetType="{x:Type ScrollViewer}">
-                                                <ScrollContentPresenter x:Name="PART_ScrollContentPresenter"
-                                                                        Margin="0"
-                                                                        CanContentScroll="{TemplateBinding CanContentScroll}"
-                                                                        Content="{TemplateBinding Content}"
-                                                                        ContentTemplate="{TemplateBinding ContentTemplate}" />
-                                            </ControlTemplate>
-                                        </ScrollViewer.Template>
-                                        <ItemsPresenter />
-                                    </ScrollViewer>
-                                    <ScrollBar x:Name="TodoOverlayScrollBar"
-                                               Panel.ZIndex="10"
-                                               Orientation="Vertical"
-                                               HorizontalAlignment="Right"
-                                               Margin="0,0,3,0"
-                                               Minimum="0"
-                                               Maximum="{Binding ScrollableHeight, ElementName=PART_TodoScrollViewer, Mode=OneWay}"
-                                               ViewportSize="{Binding ViewportHeight, ElementName=PART_TodoScrollViewer, Mode=OneWay}"
-                                               Value="{Binding VerticalOffset, ElementName=PART_TodoScrollViewer, Mode=OneWay}"
-                                               SmallChange="24"
-                                               LargeChange="{Binding ViewportHeight, ElementName=PART_TodoScrollViewer, Mode=OneWay}"
-                                               Scroll="OnTodoOverlayScroll">
-                                        <ScrollBar.Style>
-                                            <Style TargetType="{x:Type ScrollBar}"
-                                                   BasedOn="{StaticResource TodoOverlayScrollBarStyle}">
-                                                <Setter Property="Opacity" Value="0" />
-                                                <Setter Property="IsHitTestVisible" Value="True" />
-                                                <Style.Triggers>
-                                                    <Trigger Property="IsMouseOver" Value="True">
-                                                        <Setter Property="Opacity" Value="1" />
-                                                    </Trigger>
-                                                    <DataTrigger Binding="{Binding ScrollableHeight, ElementName=PART_TodoScrollViewer}"
-                                                                 Value="0">
-                                                        <Setter Property="Visibility" Value="Collapsed" />
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </ScrollBar.Style>
-                                    </ScrollBar>
-                                </Grid>
-                            </ControlTemplate>
-                        </ListBox.Template>
-                        <ListBox.ItemContainerStyle>
-                            <Style TargetType="{x:Type ListBoxItem}">
-                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                                <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-                                <Setter Property="Padding" Value="0" />
-                                <Setter Property="Margin" Value="0,0,0,4" />
-                                <Setter Property="Template">
-                                    <Setter.Value>
-                                        <ControlTemplate TargetType="{x:Type ListBoxItem}">
-                                            <Border x:Name="Root"
-                                                    Margin="8,0,5,0"
-                                                    Background="Transparent"
-                                                    BorderBrush="Transparent"
-                                                    BorderThickness="1"
-                                                    CornerRadius="9"
-                                                    Padding="7,6,0,6">
-                                                <ContentPresenter />
-                                            </Border>
-                                            <ControlTemplate.Triggers>
-                                                <Trigger Property="IsMouseOver" Value="True">
-                                                    <Setter TargetName="Root" Property="Background" Value="{DynamicResource HoverBrush}" />
-                                                    <Setter TargetName="Root" Property="BorderBrush" Value="{DynamicResource BorderBrushSoft}" />
-                                                </Trigger>
-                                                <DataTrigger Binding="{Binding IsEditing}" Value="True">
-                                                    <Setter TargetName="Root" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
-                                                    <Setter TargetName="Root" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
-                                                </DataTrigger>
-                                            </ControlTemplate.Triggers>
-                                        </ControlTemplate>
-                                    </Setter.Value>
-                                </Setter>
-                            </Style>
-                        </ListBox.ItemContainerStyle>
-                        <ListBox.ItemTemplate>
-                            <DataTemplate>
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <controls:TodoReorderHandle Visibility="{Binding DataContext.IsManualOrder, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BooleanToVisibilityConverter}}" />
-                                    <Button Grid.Column="1" Command="{Binding DataContext.ToggleTodoCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                            CommandParameter="{Binding}"
-                                            Style="{StaticResource TodoCompletionButtonStyle}"
-                                            Margin="0,0,8,0"
-                                            VerticalAlignment="Center"
-                                            AutomationProperties.Name="{Binding Title}"
-                                            ToolTip="{loc:Text ToggleCompletion}" />
-                                    <controls:TodoTitleEditor Grid.Column="2"
-                                                              SaveCommand="{Binding DataContext.SaveTodoCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                              DeleteCommand="{Binding DataContext.DeleteTodoCommand, RelativeSource={RelativeSource AncestorType=Window}}" />
-                                </Grid>
-                            </DataTemplate>
-                        </ListBox.ItemTemplate>
-                    </ListBox>
-                </Grid>
-                <Grid Grid.Row="3"
-                      Margin="4,6,18,2"
-                      MinHeight="22"
-                      ClipToBounds="True">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Text="{Binding StatusText}"
-                               Margin="0,0,4,0"
-                               FontSize="10.5"
-                               Foreground="{DynamicResource TextMutedBrush}"
-                               TextWrapping="NoWrap"
-                               TextTrimming="CharacterEllipsis"
-                               ClipToBounds="True"
-                               VerticalAlignment="Center"
-                               ToolTip="{Binding StatusText}" />
-                    <Button Grid.Column="1" Content="{loc:Text Undo}" Command="{Binding UndoDeleteCommand}"
-                            Visibility="{Binding Undo.IsAvailable, Converter={StaticResource BooleanToVisibilityConverter}}"
-                            Style="{StaticResource TodoArchiveButtonStyle}"
-                            Width="42"
-                            Margin="2,0,0,0"
-                            VerticalAlignment="Center"
-                            ToolTip="{loc:Text UndoWithin10SecondsOfDeletion}" />
-                </Grid>
-
-                <Thumb Grid.RowSpan="4"
-                       Panel.ZIndex="20"
-                       Tag="Right"
-                       Width="3"
-                       HorizontalAlignment="Right"
-                       VerticalAlignment="Stretch"
-                       Cursor="SizeWE"
-                       DragStarted="OnTodoResizeStarted"
-                       DragDelta="OnTodoResizeDelta"
-                       DragCompleted="OnTodoResizeCompleted">
-                    <Thumb.Template>
-                        <ControlTemplate TargetType="{x:Type Thumb}">
-                            <Grid Background="Transparent" />
-                        </ControlTemplate>
-                    </Thumb.Template>
-                </Thumb>
-                <Thumb Grid.RowSpan="4"
-                       Panel.ZIndex="20"
-                       Tag="Bottom"
-                       Height="6"
-                       HorizontalAlignment="Stretch"
-                       VerticalAlignment="Bottom"
-                       Cursor="SizeNS"
-                       DragStarted="OnTodoResizeStarted"
-                       DragDelta="OnTodoResizeDelta"
-                       DragCompleted="OnTodoResizeCompleted">
-                    <Thumb.Template>
-                        <ControlTemplate TargetType="{x:Type Thumb}">
-                            <Grid Background="Transparent" />
-                        </ControlTemplate>
-                    </Thumb.Template>
-                </Thumb>
-                <Thumb Grid.RowSpan="4"
-                       Panel.ZIndex="21"
-                       Tag="Corner"
-                       Width="14"
-                       Height="14"
-                       HorizontalAlignment="Right"
-                       VerticalAlignment="Bottom"
-                       Cursor="SizeNWSE"
-                       DragStarted="OnTodoResizeStarted"
-                       DragDelta="OnTodoResizeDelta"
-                       DragCompleted="OnTodoResizeCompleted">
-                    <Thumb.Template>
-                        <ControlTemplate TargetType="{x:Type Thumb}">
-                            <Grid Background="Transparent">
-                                <Path Data="M 1,10 L 10,1 M 6,10 L 10,6"
-                                      Width="10"
-                                      Height="10"
-                                      Margin="0,0,1,1"
-                                      HorizontalAlignment="Right"
-                                      VerticalAlignment="Bottom"
-                                      Stroke="{DynamicResource TextMutedBrush}"
-                                      StrokeThickness="1.2"
-                                      StrokeStartLineCap="Round"
-                                      StrokeEndLineCap="Round"
-                                      Opacity="0.58"
-                                      Stretch="None"
-                                      IsHitTestVisible="False" />
-                            </Grid>
-                        </ControlTemplate>
-                    </Thumb.Template>
-                </Thumb>
-            </Grid>
+                </ContentControl.Style>
+            </ContentControl>
 
             <Popup x:Name="DrawerSecondaryPopup"
                    Placement="Bottom"

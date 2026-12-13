@@ -5,13 +5,13 @@
 <h1 align="center">WitchDrawer</h1>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.4.4-blue" alt="版本 1.4.4" />
+  <img src="https://img.shields.io/badge/version-1.5.0-blue" alt="版本 1.5.0" />
   <img src="https://img.shields.io/badge/platform-Windows%20x64-blue" alt="Windows x64" />
   <img src="https://img.shields.io/badge/.NET-10.0-purple" alt=".NET 10" />
 </p>
 
 <p align="center">
-  简体中文 · <a href="README.en.md">English</a> · <a href="https://github.com/witchscottishfoldcat/WitchDrawer/releases/latest">下载</a> · <a href="docs/releases/v1.4.4.md">更新记录</a>
+  简体中文 · <a href="README.en.md">English</a> · <a href="https://github.com/witchscottishfoldcat/WitchDrawer/releases/latest">下载</a> · <a href="docs/releases/v1.5.0.md">更新记录</a>
 </p>
 
 WitchDrawer 是基于原生 WPF 的轻量级 Windows 桌面文件收纳工具。把常用文件放进桌面收纳盒，通过拖放和快捷搜索整理、打开文件。
@@ -94,11 +94,11 @@ logs\             运行日志
 
 ## 开发与构建
 
-### 插件中心（开发中）
+### 插件中心
 
-时钟等桌面组件通过原生 WPF 插件按需安装、启用和停用。插件目录由独立的 [WitchDrawer.Plugins 仓库](https://github.com/witchscottishfoldcat/WitchDrawer.Plugins) 中经 PR 审核的条目生成，安装包由作者的 GitHub Releases 分发；支持本地 ZIP 安装与离线运行。桌面时钟 v1.0.0 已发布并收录，可在支持插件的开发版中刷新目录安装。
+时钟等桌面组件通过原生 WPF 插件按需安装、启用和停用。插件目录由独立的 [WitchDrawer.Plugins 仓库](https://github.com/witchscottishfoldcat/WitchDrawer.Plugins) 中经 PR 审核的条目生成，安装包由作者的 GitHub Releases 分发；支持本地 ZIP 安装与离线运行。在线目录已收录桌面时钟 v1.2.0 和性能监控 v1.1.0。
 
-开发源码还包含重新设计的时钟 v1.1.1 与 CPU/内存性能监控 v1.0.0，可打包后本地安装；这些新版本尚未发布到在线目录。接口、组件示例、打包方法及投稿流程见 [插件开发与投稿指南](plugins/README.md)。
+在插件中心点击「刷新目录」检查更新。运行中的插件会同时显示可用版本，点击「停用并更新」并确认信任后安装。更新完成后点击「启用」恢复桌面组件。接口、组件示例、打包方法及投稿流程见 [插件开发与投稿指南](plugins/README.md)。
 
 ### 构建本体
 
@@ -122,7 +122,7 @@ dotnet test WitchDrawer.sln
 ```powershell
 dotnet build WitchDrawer.sln --configuration Release
 dotnet test WitchDrawer.sln --configuration Release
-.\tools\Publish-WitchDrawer.ps1 -Version 1.4.4
+.\tools\Publish-WitchDrawer.ps1 -Version 1.5.0
 ```
 
 脚本在 `publish/` 生成 Windows x64 自包含安装包、完整便携 ZIP 及各自的 SHA-256 文件；缺少 Inno Setup 编译器时会报错。发布前验证 ZIP 完整解压后可启动、校验文件与 `Get-FileHash` 一致，并上传全部四个文件。

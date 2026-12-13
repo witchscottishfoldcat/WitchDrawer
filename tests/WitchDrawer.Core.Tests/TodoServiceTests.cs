@@ -8,6 +8,27 @@ namespace WitchDrawer.Core.Tests;
 public sealed class TodoServiceTests
 {
     [Fact]
+    public async Task StaleCommands_CannotMutateTasksAcrossArchiveBoundary()
+    {
+        using var workspace = await TodoWorkspace.CreateAsync();
+        var service = workspace.Service;
+        var task = await service.AddTodoAsync(workspace.BoxId, "done");
+        await service.SetCompletedAsync(task.Id, true);
+        await service.ArchiveCompletedAsync(workspace.BoxId);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.SetCompletedAsync(task.Id, false));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.UpdateTitleAsync(task.Id, "wrong", "done"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.DeleteWithUndoAsync(task.Id, expectedArchived: false));
+        var archived = Assert.Single(await service.GetArchivedTodosAsync());
+        Assert.True(archived.IsCompleted);
+        Assert.Equal("done", archived.Title);
+
+        await service.RestoreArchivedAsync(task.Id);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.DeleteWithUndoAsync(task.Id, expectedArchived: true));
+        Assert.Single(await service.GetTodosAsync(workspace.BoxId));
+    }
+
+    [Fact]
     public async Task AddTodoAsync_PersistsTrimmedTitleAndSortOrder()
     {
         using var workspace = await TodoWorkspace.CreateAsync();

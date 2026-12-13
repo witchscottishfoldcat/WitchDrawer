@@ -202,6 +202,68 @@ public sealed class QuickPanelLazyLoadTests
         }
     }
 
+    [Fact]
+    public async Task LargePanel_FindsOffPageMatchesAndDiscardsObsoleteQueries()
+    {
+        var root = CreateTempRoot();
+        try
+        {
+            var (service, _) = await CreateServiceAsync(root);
+            var box = await service.CreateBoxAsync("First", BoxType.Mapping);
+            var other = await service.CreateBoxAsync("UniqueBox", BoxType.Mapping);
+            var file = Path.Combine(root, "same.txt");
+            await File.WriteAllTextAsync(file, "unchanged");
+            var result = await service.ImportPathsAsync(box.Id,
+                Enumerable.Range(0, 301).Select(i => new FileImportRequest(file, 0, i)).ToArray());
+            Assert.Null(result.Failure);
+            var target = Path.Combine(root, "Ω_100%_项目.txt");
+            await File.WriteAllTextAsync(target, "target");
+            var last = await service.ImportPathAsync(other.Id, target, 0, 302);
+            var panel = CreateViewModel(service);
+            await panel.EnsureLoadedAsync();
+            Assert.Equal(300, panel.Items.Count);
+            Assert.DoesNotContain(panel.Items, item => item.Id == last.Id);
+            panel.SearchText = "same";
+            panel.SearchText = " ω_100%_项目 ";
+            await panel.PendingSearch;
+            Assert.Equal(last.Id, Assert.Single(panel.Items).Id);
+            panel.SearchText = "_100%_项目";
+            await panel.PendingSearch;
+            Assert.Equal(last.Id, Assert.Single(panel.Items).Id);
+            panel.SearchText = "uniquebox";
+            await panel.PendingSearch;
+            Assert.Equal(last.Id, Assert.Single(panel.Items).Id);
+            panel.SearchText = "";
+            await panel.PendingSearch;
+            Assert.Equal(300, panel.Items.Count);
+            Assert.Equal("unchanged", await File.ReadAllTextAsync(file));
+        }
+        finally { DeleteTempRoot(root); }
+    }
+
+    [Fact]
+    public async Task HiddenPanel_MergesNotificationsAndCatchesUpOnNextOpen()
+    {
+        var root = CreateTempRoot();
+        try
+        {
+            var (service, _) = await CreateServiceAsync(root);
+            var first = await service.CreateBoxAsync("one", BoxType.Normal);
+            var second = await service.CreateBoxAsync("two", BoxType.Normal);
+            var panel = CreateViewModel(service);
+            await panel.EnsureLoadedAsync();
+            panel.OnHidden();
+            await ImportFileAsync(service, root, first.Id, "a.txt");
+            await panel.RefreshBoxAsync(first.Id);
+            await ImportFileAsync(service, root, second.Id, "b.txt");
+            await panel.RefreshBoxAsync(second.Id);
+            Assert.Empty(panel.Items);
+            await panel.EnsureLoadedAsync();
+            Assert.Equal(2, panel.Items.Count);
+        }
+        finally { DeleteTempRoot(root); }
+    }
+
     private static async Task ImportFileAsync(
         DrawerService service,
         string root,

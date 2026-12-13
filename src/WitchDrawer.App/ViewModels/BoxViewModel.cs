@@ -156,7 +156,7 @@ public sealed partial class BoxViewModel : LocalizedObservableObject
     public string TitleVisibilityAutomationName => IsTitleVisible ? Strings.Get("HideTitle") : Strings.Get("ShowTitle");
 
     public bool SupportsFileNameVisibility =>
-        Type is BoxType.Normal or BoxType.Pixel or BoxType.Drawer;
+        Type is BoxType.Normal or BoxType.Pixel or BoxType.Mapping or BoxType.Drawer;
 
     public bool IsFileNameVisible => _isFileNameVisible;
 

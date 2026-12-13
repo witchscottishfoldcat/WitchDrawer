@@ -61,8 +61,8 @@
                 <ControlTemplate TargetType="{x:Type Button}">
                     <Grid>
                         <Ellipse x:Name="CompletionRing"
-                                 Fill="{DynamicResource GlassInnerBrush}"
-                                 Stroke="{DynamicResource BorderBrushSoft}"
+                                 Fill="Transparent"
+                                 Stroke="{DynamicResource TextMutedBrush}"
                                  StrokeThickness="1.4" />
                         <Path x:Name="CompletionCheck"
                               Data="M 4.5,9.5 L 7.6,12.4 L 14.4,5.8"
@@ -76,10 +76,10 @@
                         <DataTrigger Binding="{Binding IsCompleted}" Value="True">
                             <Setter TargetName="CompletionRing"
                                     Property="Fill"
-                                    Value="{DynamicResource AccentBrush}" />
+                                    Value="{DynamicResource PositiveBrush}" />
                             <Setter TargetName="CompletionRing"
                                     Property="Stroke"
-                                    Value="{DynamicResource AccentBrush}" />
+                                    Value="{DynamicResource PositiveBrush}" />
                             <Setter TargetName="CompletionCheck"
                                     Property="Visibility"
                                     Value="Visible" />

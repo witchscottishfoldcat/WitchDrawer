@@ -62,6 +62,9 @@ public sealed partial class MainViewModel
     /// <summary>
     /// Reloads this window after committed content changes without notifying other surfaces.
     /// </summary>
+    private Guid? _loadedBoxId;
+    private long _loadedRevision = -1;
+
     public async Task RefreshContentAsync(BoxRefreshRequest request)
     {
         // Presentation commands have already updated this window locally.
@@ -80,7 +83,9 @@ public sealed partial class MainViewModel
         try
         {
             IsBusy = true;
-            if (SelectedBox is null || request.Affects(SelectedBox.Id))
+            if (SelectedBox is null || (request.Affects(SelectedBox.Id)
+                && (SelectedBox.IsTodoBox || _loadedBoxId != SelectedBox.Id
+                    || request.Revision is null || request.Revision > _loadedRevision)))
             {
                 await LoadItemsForSelectedBoxAsync(SelectedBox);
             }
@@ -520,6 +525,7 @@ public sealed partial class MainViewModel
 
         try
         {
+            var revision = _drawerService.Changes.Revision;
             var items = await _drawerService.GetItemsAsync(selectedBox.Id, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -536,6 +542,8 @@ public sealed partial class MainViewModel
                     isPixelated,
                     GetIconPixelSize(isPixelated),
                     _logger)));
+            _loadedBoxId = selectedBox.Id;
+            _loadedRevision = revision;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -575,7 +583,7 @@ public sealed partial class MainViewModel
 
         await RunBusyAsync(async () =>
         {
-            var result = await _drawerService.DeleteItemAsync(item.Id);
+            var result = await _drawerService.DeleteItemFromBoxAsync(item.Model.BoxId, item.Id);
             await LoadItemsForSelectedBoxAsync(SelectedBox);
             StatusText = result.StatusMessage;
         });

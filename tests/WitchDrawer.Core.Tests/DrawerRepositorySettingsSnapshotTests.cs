@@ -170,6 +170,35 @@ public sealed class DrawerRepositorySettingsSnapshotTests
         }
     }
 
+    [Fact]
+    public async Task InitializeAsync_RepairsNestedPathsButPreservesOfflineRecords()
+    {
+        var root = CreateTempRoot();
+        try
+        {
+            var paths = new AppPaths(root);
+            var repository = new DrawerRepository(paths.DatabasePath);
+            var service = new DrawerService(paths, repository);
+            await service.InitializeAsync();
+            var box = await service.CreateBoxAsync("online", BoxType.Normal);
+            var offline = await service.CreateBoxAsync("offline", BoxType.Normal);
+            var path = Path.Combine(root, "source.txt");
+            await File.WriteAllTextAsync(path, "data");
+            var item = await service.ImportPathAsync(box.Id, path);
+            var nested = Path.Combine(box.StoragePath!, "nested", item.DisplayName);
+            await repository.UpdateItemStoredPathAsync(item.Id, nested);
+            var other = item with { Id = Guid.NewGuid(), BoxId = offline.Id, StoredPath = nested };
+            await repository.AddItemAsync(other);
+            Directory.Delete(offline.StoragePath!);
+
+            await service.InitializeAsync();
+
+            Assert.Equal(item.StoredPath, (await repository.GetItemAsync(item.Id))!.StoredPath);
+            Assert.Equal(nested, (await repository.GetItemAsync(other.Id))!.StoredPath);
+        }
+        finally { DeleteTempRoot(root); }
+    }
+
     private static string CreateTempRoot() =>
         Path.Combine(Path.GetTempPath(), "WitchDrawerTests", Guid.NewGuid().ToString("N"));
 

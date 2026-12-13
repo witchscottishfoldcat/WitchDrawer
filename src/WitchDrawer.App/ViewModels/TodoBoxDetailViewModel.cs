@@ -1,6 +1,7 @@
 using WitchDrawer.App.Localization;
 using WitchDrawer.Core.Localization;
 using System.Collections.ObjectModel;
+using System.Windows.Data;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using WitchDrawer.App.Infrastructure;
@@ -14,7 +15,7 @@ public sealed class TodoBoxDetailViewModel : LocalizedObservableObject, ITodoOrd
 {
     protected override void OnLanguageChanged()
     {
-        if (!IsBusy) StatusText = Strings.Get("StartWithOneSmallTask");
+        if (!IsBusy) StatusText = string.Empty;
     }
 
     private readonly TodoService _todoService;
@@ -25,8 +26,8 @@ public sealed class TodoBoxDetailViewModel : LocalizedObservableObject, ITodoOrd
     private int _selectionVersion;
     private Guid? _boxId;
     private string _newTodoTitle = string.Empty;
-    private string _statusText = Strings.Get("StartWithOneSmallTask");
-    private bool _showCompleted;
+    private string _statusText = string.Empty;
+    private bool _completedExpanded = true;
     private bool _isBusy;
     private int _busyOperationCount;
 
@@ -94,26 +95,50 @@ public sealed class TodoBoxDetailViewModel : LocalizedObservableObject, ITodoOrd
     public string NewTodoTitle { get => _newTodoTitle; set { if (SetProperty(ref _newTodoTitle, value)) AddTodoCommand.NotifyCanExecuteChanged(); } }
     public string StatusText { get => _statusText; private set => SetProperty(ref _statusText, value); }
     public bool IsBusy { get => _isBusy; private set { if (SetProperty(ref _isBusy, value)) NotifyCommands(); } }
-    public bool ShowCompleted
+    public bool CompletedExpanded
     {
-        get => _showCompleted;
+        get => _completedExpanded;
         set
         {
-            if (SetProperty(ref _showCompleted, value))
-            {
-                OnPropertyChanged(nameof(ShowActive));
-                OnPropertyChanged(nameof(DisplayedTodos));
-            }
+            if (SetProperty(ref _completedExpanded, value))
+                UpdateSections();
         }
     }
 
-    public bool ShowActive
+    public string Summary => IsEmpty ? Strings.Get("SeparateDesktopTaskList")
+        : Strings.Format("TodoOverview", RemainingCount, CompletedCount);
+
+    // One virtualized list keeps both sections on the same scroll surface. The
+    // header is not a TodoItemViewModel, so a drag cannot cross the boundary.
+    private CompositeCollection? _rows;
+    public CompositeCollection Rows
     {
-        get => !ShowCompleted;
-        set { if (value) ShowCompleted = false; }
+        get
+        {
+            if (_rows is null)
+            {
+                _rows = new CompositeCollection { new CollectionContainer { Collection = ActiveTodos } };
+                UpdateSections();
+            }
+            return _rows;
+        }
     }
 
-    public ObservableCollection<TodoItemViewModel> DisplayedTodos => ShowCompleted ? CompletedTodos : ActiveTodos;
+    private void UpdateSections()
+    {
+        if (_rows is null) return;
+        if (HasCompletedTodos && _rows.Count == 1) _rows.Add(this);
+        if (HasCompletedTodos && CompletedExpanded)
+        {
+            if (_rows.Count == 2) _rows.Add(new CollectionContainer { Collection = CompletedTodos });
+        }
+        else
+        {
+            if (_rows.Count == 3) _rows.RemoveAt(2);
+            if (!HasCompletedTodos && _rows.Count == 2) _rows.RemoveAt(1);
+        }
+    }
+
     public int RemainingCount => ActiveTodos.Count;
     public int CompletedCount => CompletedTodos.Count;
     public int TotalCount => RemainingCount + CompletedCount;
@@ -131,7 +156,7 @@ public sealed class TodoBoxDetailViewModel : LocalizedObservableObject, ITodoOrd
             _selectionVersion++;
             BoxId = boxId;
             SortMode = TodoSortMode.Manual;
-            ShowCompleted = false;
+            CompletedExpanded = true;
             NewTodoTitle = string.Empty;
             Undo.Clear();
             ApplyItems([]);
@@ -147,7 +172,7 @@ public sealed class TodoBoxDetailViewModel : LocalizedObservableObject, ITodoOrd
             if (version != _loadVersion || token.IsCancellationRequested) return;
             SortMode = list.SortMode;
             ApplyItems(list.Items);
-            StatusText = IsEmpty ? Strings.Get("StartWithOneSmallTask") : Strings.Format("TasksRemaining", RemainingCount);
+            StatusText = string.Empty;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception exception) { _logger.Error(exception, "Failed to load todo box."); if (version == _loadVersion) StatusText = exception.Message; }
@@ -163,7 +188,6 @@ public sealed class TodoBoxDetailViewModel : LocalizedObservableObject, ITodoOrd
         if (current())
         {
             Upsert(item);
-            ShowCompleted = false;
             if (NewTodoTitle == title) NewTodoTitle = string.Empty;
         }
         return Strings.Get("TaskAdded");
@@ -183,7 +207,7 @@ public sealed class TodoBoxDetailViewModel : LocalizedObservableObject, ITodoOrd
     private Task DeleteTodoAsync(TodoItemViewModel? item)
     {
         if (!CanMutateTodo(item)) return Task.CompletedTask;
-        return RunMutationAsync(async (_, current) => { var undo = await _todoService.DeleteWithUndoAsync(item!.Id); if (current()) { ApplyItems(AllModels().Where(x => x.Id != item.Id)); Undo.Offer(undo); } return Strings.Get("TaskDeletedUndoWithin10Seconds"); });
+        return RunMutationAsync(async (_, current) => { var undo = await _todoService.DeleteWithUndoAsync(item!.Id, expectedArchived: false); if (current()) { ApplyItems(AllModels().Where(x => x.Id != item.Id)); Undo.Offer(undo); } return Strings.Get("TaskDeletedUndoWithin10Seconds"); });
     }
     private Task UndoDeleteAsync()
     {
@@ -225,6 +249,8 @@ public sealed class TodoBoxDetailViewModel : LocalizedObservableObject, ITodoOrd
         var existing = ActiveTodos.Concat(CompletedTodos).ToDictionary(item => item.Id);
         TodoCollectionSync.Apply(ActiveTodos, models.Where(item => !item.IsCompleted && !item.IsArchived), existing);
         TodoCollectionSync.Apply(CompletedTodos, models.Where(item => item.IsCompleted && !item.IsArchived), existing);
+        UpdateSections();
+        OnPropertyChanged(nameof(Summary));
         foreach (var name in new[] { nameof(RemainingCount), nameof(CompletedCount), nameof(TotalCount), nameof(CompletionPercentage), nameof(IsEmpty), nameof(HasActiveTodos), nameof(HasCompletedTodos) }) OnPropertyChanged(name);
         NotifyCommands();
     }

@@ -23,6 +23,8 @@ public sealed class LazyPageHost : ContentControl
         set => SetValue(PageTypeProperty, value);
     }
 
+    public event EventHandler<FrameworkElement>? PageCreated;
+
     public LazyPageHost()
     {
         IsVisibleChanged += OnIsVisibleChanged;
@@ -32,7 +34,9 @@ public sealed class LazyPageHost : ContentControl
     {
         if (IsVisible && Content is null && PageType is not null)
         {
-            Content = Activator.CreateInstance(PageType);
+            var page = (FrameworkElement)Activator.CreateInstance(PageType)!;
+            Content = page;
+            PageCreated?.Invoke(this, page);
         }
     }
 }

@@ -61,7 +61,9 @@ public sealed partial class DesktopBoxViewModel : LocalizedObservableObject
     private const double DefaultTodoPanelHeight = 300;
 
     private readonly DrawerService _drawerService;
-    private readonly TodoService _todoService;
+    private readonly BoxTodoViewModel _todos;
+    private readonly BoxDropGrid _dropGrid;
+    private readonly BoxItemsRefresh _itemsRefresh;
     private readonly IFileLauncher _launcher;
     private readonly IShellChangeNotifier _shellChangeNotifier;
     private readonly IAppLogger _logger;
@@ -88,8 +90,6 @@ public sealed partial class DesktopBoxViewModel : LocalizedObservableObject
     private bool _hasCustomMappingListWidth;
     private double _todoPanelWidth = DefaultTodoPanelWidth;
     private double _todoPanelHeight = DefaultTodoPanelHeight;
-    private string _newTodoTitle = string.Empty;
-    private readonly SemaphoreSlim _todoViewGate = new(1, 1);
     private double _iconDpiScaleX = 1;
     private double _iconDpiScaleY = 1;
     private bool _isDrawerExpanded;
@@ -128,7 +128,8 @@ public sealed partial class DesktopBoxViewModel : LocalizedObservableObject
         _statusText = IsTodoBox ? string.Empty : Strings.Get("DropFilesHere");
         _visualStyle = visualStyle;
         _drawerService = drawerService;
-        _todoService = todoService;
+        _dropGrid = new BoxDropGrid(Items);
+        _itemsRefresh = new BoxItemsRefresh(() => drawerService.Changes.Revision);
         _launcher = launcher;
         _shellChangeNotifier = shellChangeNotifier;
         _logger = logger;
@@ -141,13 +142,10 @@ public sealed partial class DesktopBoxViewModel : LocalizedObservableObject
         RefreshCommand = new AsyncRelayCommand(LoadAsync);
         UseMappingGridModeCommand = new AsyncRelayCommand(() => SetMappingViewModeAsync(useListMode: false));
         UseMappingListModeCommand = new AsyncRelayCommand(() => SetMappingViewModeAsync(useListMode: true));
-        AddTodoCommand = new AsyncRelayCommand(AddTodoAsync, CanAddTodo);
-        ToggleTodoCommand = new AsyncRelayCommand<TodoItemViewModel?>(ToggleTodoAsync, CanMutateTodo);
-        ArchiveCompletedTodosCommand = new AsyncRelayCommand(ArchiveCompletedTodosAsync, CanArchiveCompletedTodos);
-        DeleteTodoCommand = new AsyncRelayCommand<TodoItemViewModel?>(DeleteTodoAsync, CanMutateTodo);
-        SaveTodoCommand = new AsyncRelayCommand<TodoItemViewModel?>(SaveTodoAsync, CanMutateTodo);
-        UndoDeleteCommand = new AsyncRelayCommand(UndoDeleteAsync, () => !IsBusy && Undo.IsAvailable);
-        Undo.AvailabilityChanged += (_, _) => UndoDeleteCommand.NotifyCanExecuteChanged();
+        _todos = new BoxTodoViewModel(BoxId, IsTodoBox, todoService, logger);
+        _todos.BusyChanged += busy => IsBusy = busy;
+        _todos.StatusChanged += message => StatusText = message;
+        _todos.PropertyChanged += OnTodoPropertyChanged;
         UpdateGridCanvasSize();
     }
 
@@ -229,7 +227,7 @@ public sealed partial class DesktopBoxViewModel : LocalizedObservableObject
 
     public ResettableObservableCollection<DrawerItemViewModel> DrawerSecondaryItems { get; } = [];
 
-    public ObservableCollection<TodoItemViewModel> TodoItems { get; } = [];
+    public ObservableCollection<TodoItemViewModel> TodoItems => _todos.TodoItems;
 
     public IAsyncRelayCommand<DrawerItemViewModel?> OpenItemCommand { get; }
 
@@ -240,19 +238,6 @@ public sealed partial class DesktopBoxViewModel : LocalizedObservableObject
     public IAsyncRelayCommand UseMappingGridModeCommand { get; }
 
     public IAsyncRelayCommand UseMappingListModeCommand { get; }
-
-    public IAsyncRelayCommand AddTodoCommand { get; }
-
-    public IAsyncRelayCommand<TodoItemViewModel?> ToggleTodoCommand { get; }
-
-    public IAsyncRelayCommand ArchiveCompletedTodosCommand { get; }
-
-    public IAsyncRelayCommand<TodoItemViewModel?> DeleteTodoCommand { get; }
-
-    public IAsyncRelayCommand<TodoItemViewModel?> SaveTodoCommand { get; }
-    public IAsyncRelayCommand UndoDeleteCommand { get; }
-    public TodoUndoViewModel Undo { get; } = new();
-    public bool HasTodos => TodoItems.Count > 0;
 
     public Guid BoxId => _box.Id;
 
@@ -486,22 +471,6 @@ public sealed partial class DesktopBoxViewModel : LocalizedObservableObject
             : DesktopBoxLayoutSettings.HiddenGridContentInset;
     }
 
-    public string NewTodoTitle
-    {
-        get => _newTodoTitle;
-        set
-        {
-            if (SetProperty(ref _newTodoTitle, value))
-            {
-                AddTodoCommand.NotifyCanExecuteChanged();
-            }
-        }
-    }
-
-    public int TodoRemainingCount => TodoItems.Count(todo => !todo.IsCompleted);
-
-    public int TodoCompletedCount => TodoItems.Count(todo => todo.IsCompleted);
-
     public double GridCanvasWidth
     {
         get => _gridCanvasWidth;
@@ -559,6 +528,7 @@ public sealed partial class DesktopBoxViewModel : LocalizedObservableObject
     public void UpdateBox(Box box, BoxVisualStyle visualStyle)
     {
         _box = box;
+        _todos.IsTodoBox = IsTodoBox;
         _visualStyle = visualStyle;
         foreach (var item in Items)
             item.UpdateBoxPresentation(Name, IsPixelStyle, GetIconPixelSize(IsPixelStyle));
@@ -615,13 +585,6 @@ public sealed partial class DesktopBoxViewModel : LocalizedObservableObject
     /// 排序（自由/名称/大小/类型/修改日期）适用于所有收纳类盒型；待办盒有自己的排序语义。
     /// </summary>
     public bool SupportsSorting => Type is BoxType.Normal or BoxType.Pixel or BoxType.Mapping or BoxType.Drawer;
-
-    private sealed record DrawerSortEntry(
-        DrawerItemViewModel Item,
-        string Name,
-        string ItemType,
-        long Size,
-        DateTime ModifiedDateUtc);
 
     private void UpdateItemIconSizes()
     {

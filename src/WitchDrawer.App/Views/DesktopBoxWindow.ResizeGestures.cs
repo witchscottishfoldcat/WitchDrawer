@@ -6,7 +6,7 @@ using static WitchDrawer.Native.Windows.User32Interop;
 namespace WitchDrawer.App.Views;
 
 /// <summary>
-/// 抽屉封面 / 映射列表 / 待办面板三组 Thumb resize 手势（游标起点 + DPI 换算 + 完成持久化）。
+/// 抽屉封面 / 映射列表两组 Thumb resize 手势（游标起点 + DPI 换算 + 完成持久化）。
 /// </summary>
 public partial class DesktopBoxWindow
 {
@@ -97,53 +97,6 @@ public partial class DesktopBoxWindow
         }
 
         await ViewModel.SaveMappingListWidthAsync();
-        e.Handled = true;
-    }
-
-    private void OnTodoResizeStarted(object sender, DragStartedEventArgs e)
-    {
-        _todoResizeStartWidth = ViewModel.TodoPanelWidth;
-        _todoResizeStartHeight = ViewModel.TodoPanelHeight;
-        GetCursorPos(out _todoResizeStartCursor);
-        e.Handled = true;
-    }
-
-    private void OnTodoResizeDelta(object sender, DragDeltaEventArgs e)
-    {
-        if (sender is not Thumb { Tag: string edge } || !GetCursorPos(out var currentCursor))
-        {
-            return;
-        }
-
-        var dpi = VisualTreeHelper.GetDpi(this);
-        var horizontalDelta = (currentCursor.X - _todoResizeStartCursor.X)
-            / Math.Max(0.1, dpi.DpiScaleX);
-        var verticalDelta = (currentCursor.Y - _todoResizeStartCursor.Y)
-            / Math.Max(0.1, dpi.DpiScaleY);
-        var width = edge is "Right" or "Corner"
-            ? _todoResizeStartWidth + horizontalDelta
-            : _todoResizeStartWidth;
-        var height = edge is "Bottom" or "Corner"
-            ? _todoResizeStartHeight + verticalDelta
-            : _todoResizeStartHeight;
-        ViewModel.ResizeTodoPanel(width, height);
-        e.Handled = true;
-    }
-
-    private async void OnTodoResizeCompleted(object sender, DragCompletedEventArgs e)
-    {
-        if (e.Canceled)
-        {
-            ViewModel.ResizeTodoPanel(_todoResizeStartWidth, _todoResizeStartHeight);
-            e.Handled = true;
-            return;
-        }
-
-        if (!await ViewModel.SaveTodoPanelSizeAsync())
-        {
-            ViewModel.ResizeTodoPanel(_todoResizeStartWidth, _todoResizeStartHeight);
-        }
-
         e.Handled = true;
     }
 }

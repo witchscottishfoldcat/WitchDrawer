@@ -1,3 +1,4 @@
+using WitchDrawer.App.Infrastructure;
 using WitchDrawer.Core.Localization;
 using System.Diagnostics;
 using System.Windows;
@@ -51,13 +52,10 @@ public partial class AboutPageView : UserControl
     private async void OnExportDiagnosticLogsClick(object sender, RoutedEventArgs e)
     {
         var owner = Window.GetWindow(this);
-        var privacyConfirmation = MessageBox.Show(
-            owner,
+        var privacyConfirmation = DialogService.Shared.Confirm(
             Strings.Get("TheDiagnosticPackageIncludesOnlyRecentLogsAndBasic"),
-            Strings.Get("ExportDiagnosticLogs"),
-            MessageBoxButton.OKCancel,
-            MessageBoxImage.Information);
-        if (privacyConfirmation != MessageBoxResult.OK)
+            Strings.Get("ExportDiagnosticLogs"));
+        if (!privacyConfirmation)
         {
             return;
         }
@@ -79,21 +77,15 @@ public partial class AboutPageView : UserControl
         try
         {
             var result = await ViewModel.Maintenance.ExportDiagnosticLogsAsync(dialog.FileName);
-            MessageBox.Show(
-                owner,
+            DialogService.Shared.Notify(
                 Strings.Format("DiagnosticLogsExportedNNLogFilesNSavedTo", result.LogFileCount, result.ArchivePath),
-                Strings.Get("ExportComplete"),
-                MessageBoxButton.OK,
-                MessageBoxImage.Information);
+                Strings.Get("ExportComplete"));
         }
         catch (Exception exception)
         {
-            MessageBox.Show(
-                owner,
+            DialogService.Shared.Notify(
                 Strings.Get("DiagnosticLogExportFailedN") + exception.Message,
-                Strings.Get("ExportFailed"),
-                MessageBoxButton.OK,
-                MessageBoxImage.Error);
+                Strings.Get("ExportFailed"));
         }
         finally
         {

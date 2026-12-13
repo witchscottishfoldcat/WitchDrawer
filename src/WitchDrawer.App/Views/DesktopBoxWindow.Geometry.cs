@@ -36,9 +36,6 @@ public partial class DesktopBoxWindow
         _isVisibleBoundsClampingEnabled = true;
     }
 
-    internal Rect GetVisibleBounds() =>
-        ComputeVisibleBounds(Left, Top, ActualWidth, ActualHeight, WindowBorder.Margin);
-
     /// <summary>
     /// Returns the native window rectangle in virtual-desktop physical pixels.
     /// Cross-window and cross-monitor operations must use this coordinate space:
@@ -154,7 +151,7 @@ public partial class DesktopBoxWindow
     }
 
     /// <summary>
-    /// <see cref="GetVisibleBounds"/> 的逆运算：把可视区域原点换算回窗口 Left/Top。
+    /// 把可视区域原点换算回窗口 Left/Top。
     /// 重叠消解在可视区域坐标系里计算，写回窗口位置时必须减去阴影留白 Margin，
     /// 否则每执行一次消解窗口就会按 Margin 平移一次（位置漂移）。
     /// </summary>

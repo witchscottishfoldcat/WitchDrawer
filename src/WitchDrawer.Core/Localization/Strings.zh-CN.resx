@@ -36,6 +36,7 @@
   <data name="MovePermissionRequired" xml:space="preserve"><value>移动需要管理员权限</value></data>
   <data name="AllowMove" xml:space="preserve"><value>允许移动</value></data>
   <data name="PublicDesktopMoveWarning" xml:space="preserve"><value>移出公共桌面后，其他用户也将看不到相应的桌面图标。</value></data>
+  <data name="BoxStorageMismatch" xml:space="preserve"><value>盒子存储路径与当前数据目录不一致，请检查数据存储设置后重试。</value></data>
   <data name="MovePathsChanged" xml:space="preserve"><value>文件或目标位置已变化，请刷新后重试。</value></data>
   <data name="MoveNotCompleted" xml:space="preserve"><value>未能完成移动，请检查文件位置和权限：{0}</value></data>
   <data name="MoveAuthorizationCanceled" xml:space="preserve"><value>已取消移动授权。</value></data>
@@ -1695,15 +1696,22 @@
   <data name="PluginImport" xml:space="preserve"><value>安装本地插件</value></data>
   <data name="PluginSubmit" xml:space="preserve"><value>提交插件</value></data>
   <data name="PluginGuide" xml:space="preserve"><value>开发与投稿指南</value></data>
-  <data name="PluginInstallUpdate" xml:space="preserve"><value>安装 / 更新</value></data>
+  <data name="PluginInstall" xml:space="preserve"><value>安装</value></data>
+  <data name="PluginUpdate" xml:space="preserve"><value>更新</value></data>
+  <data name="PluginDisableAndUpdate" xml:space="preserve"><value>停用并更新</value></data>
   <data name="PluginEnable" xml:space="preserve"><value>启用</value></data>
   <data name="PluginDisable" xml:space="preserve"><value>停用</value></data>
+  <data name="PluginResetSize" xml:space="preserve"><value>还原大小</value></data>
   <data name="PluginSettings" xml:space="preserve"><value>设置</value></data>
   <data name="PluginUninstall" xml:space="preserve"><value>卸载</value></data>
   <data name="PluginSource" xml:space="preserve"><value>源码</value></data>
   <data name="PluginEmptyCatalog" xml:space="preserve"><value>暂时没有已收录的插件。可以安装本地插件，或提交插件申请收录。</value></data>
   <data name="PluginOfflineCatalog" xml:space="preserve"><value>暂时无法连接 GitHub，显示缓存或随应用提供的目录；已安装插件可离线使用。</value></data>
   <data name="PluginCatalogUpdated" xml:space="preserve"><value>插件目录已刷新。</value></data>
+  <data name="PluginNoNewerVersion" xml:space="preserve"><value>{0}（{1}）暂无更新。</value></data>
+  <data name="PluginNewVersionFound" xml:space="preserve"><value>{0} 可更新至 {1}。</value></data>
+  <data name="PluginNewVersionIncompatible" xml:space="preserve"><value>{0} 的新版本 {1} 与当前应用版本不兼容。</value></data>
+  <data name="PluginMissingFromCatalog" xml:space="preserve"><value>插件目录中未找到「{0}」，无法检查更新。</value></data>
   <data name="PluginWorking" xml:space="preserve"><value>正在处理…</value></data>
   <data name="PluginOperationFailed" xml:space="preserve"><value>插件操作失败：{0}</value></data>
   <data name="PluginCancelled" xml:space="preserve"><value>已取消。</value></data>
@@ -1721,7 +1729,8 @@
   <data name="PluginRunning" xml:space="preserve"><value>运行中</value></data>
   <data name="PluginNotInstalled" xml:space="preserve"><value>未安装</value></data>
   <data name="PluginDisabled" xml:space="preserve"><value>已安装 · 已停用</value></data>
-  <data name="PluginUpdateAvailable" xml:space="preserve"><value>可更新至 {0} · 更新前请停用</value></data>
+  <data name="PluginUpdateAvailable" xml:space="preserve"><value>可更新至 {0}</value></data>
+  <data name="PluginRunningUpdateAvailable" xml:space="preserve"><value>运行中 · 可更新至 {0}</value></data>
   <data name="PluginOperationCompleted" xml:space="preserve"><value>操作完成。</value></data>
   <data name="PluginNoSettings" xml:space="preserve"><value>此插件没有可配置的选项。</value></data>
   <data name="PluginScreenshot" xml:space="preserve"><value>截图</value></data>
@@ -1758,5 +1767,50 @@
   </data>
   <data name="MoveTodoDown" xml:space="preserve">
     <value>下移</value>
+  </data>
+  <data name="TodoOverview" xml:space="preserve">
+    <value>{0} 项待完成  ·  {1} 项已完成</value>
+  </data>
+  <data name="TodoQuickEntry" xml:space="preserve">
+    <value>添加待办，按 Enter 保存</value>
+  </data>
+  <data name="TodoEmptyHint" xml:space="preserve">
+    <value>在上方输入第一件要做的事</value>
+  </data>
+  <data name="TodoCollapseCompleted" xml:space="preserve">
+    <value>折叠或展开已完成的事项</value>
+  </data>
+  <data name="TodoProgressLabel" xml:space="preserve">
+    <value>完成进度  {0}%</value>
+  </data>
+  <data name="ArchiveFind" xml:space="preserve">
+    <value>搜索归档事项</value>
+  </data>
+  <data name="ArchiveAllSources" xml:space="preserve">
+    <value>全部盒子</value>
+  </data>
+  <data name="ArchiveToday" xml:space="preserve">
+    <value>今天</value>
+  </data>
+  <data name="ArchiveYesterday" xml:space="preserve">
+    <value>昨天</value>
+  </data>
+  <data name="ArchiveNoResults" xml:space="preserve">
+    <value>没有匹配的事项</value>
+  </data>
+  <data name="ArchiveTryAgain" xml:space="preserve">
+    <value>换个关键词，或选择全部盒子</value>
+  </data>
+  <data name="ArchiveMore" xml:space="preserve">
+    <value>更多操作</value>
+  </data>
+  <data name="ArchiveRestoredCompleted" xml:space="preserve">
+    <value>已将“{0}”恢复到「{1}」的已完成列表</value>
+  </data>
+  <data name="ArchiveFilterByBox" xml:space="preserve">
+    <value>按来源盒子筛选</value>
+  </data>
+  <data name="ArchiveEmptyHint" xml:space="preserve">
+    <value>完成待办后，选择“归档已完成”即可在这里查看</value>
   </data>
 </root>

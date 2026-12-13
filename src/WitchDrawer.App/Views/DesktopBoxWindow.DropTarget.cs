@@ -217,9 +217,7 @@ public partial class DesktopBoxWindow
                     // SelectedItem then cannot be cleared by clicking the desktop.
                     if (IsActive)
                     {
-                        ActiveItemsList.SelectedItem = importedItem;
-                        _keyboardDeleteTarget = importedItem;
-                        ActiveItemsList.Focus();
+                        _selection.SelectItem(ActiveItemsList, importedItem);
                     }
                     else
                     {
@@ -424,7 +422,7 @@ public partial class DesktopBoxWindow
         var moved = false;
         try
         {
-            moved = await ViewModel.DropDrawerItemAsync(payload.ItemId, slot.Column, slot.Row);
+            moved = await ViewModel.DropDrawerItemAsync(payload.ItemId, slot.Column, slot.Row, payload.SourceBoxId);
             if (moved)
             {
                 MarkDroppedInsideWitchDrawer(payload);

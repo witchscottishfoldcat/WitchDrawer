@@ -250,6 +250,10 @@ public sealed class DrawerItemViewModel : LocalizedObservableObject, IVirtualizi
                 Volatile.Write(ref _isIconLoadRequested, 0);
                 _iconLoadCancellation?.Cancel();
                 _iconLoadCancellation = null;
+                // Recycled rows must not pin a second, unbounded set of images.
+                // The shared cache can immediately satisfy demand when visible again.
+                _loadedIconPixelSize = 0;
+                IconImage = null;
             }
         }
     }
@@ -451,7 +455,9 @@ public sealed class DrawerItemViewModel : LocalizedObservableObject, IVirtualizi
             return;
         }
 
-        await application.Dispatcher.InvokeAsync(ApplyIcon);
+        // An icon burst must not outrank input or the window's first render.
+        await application.Dispatcher.InvokeAsync(ApplyIcon,
+            System.Windows.Threading.DispatcherPriority.Background, cancellationToken);
     }
 
     private sealed class IconDemand(DrawerItemViewModel owner) : IDisposable

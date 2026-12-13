@@ -1,7 +1,5 @@
 using WitchDrawer.Core.Localization;
 using System.IO;
-using System.Collections.Specialized;
-using System.ComponentModel;
 using CommunityToolkit.Mvvm.Messaging;
 using WitchDrawer.App.Messages;
 using WitchDrawer.Core.Models;
@@ -11,29 +9,7 @@ namespace WitchDrawer.App.ViewModels;
 /// <summary>DesktopBoxViewModel 的拖放部分：文件导入/移动/导出、拖拽预览与画布尺寸。</summary>
 public sealed partial class DesktopBoxViewModel
 {
-    // OLE repeats DragOver in the same cell. Build occupancy/extents only when the
-    // collection or an item's actual slot changes, and reuse the resolved target.
-    // Item notifications also cover direct SetGridPosition calls before a layout
-    // version is published; collection notifications cover same-count replacements.
-    private readonly HashSet<(int Column, int Row)> _occupiedDropSlots = [];
-    private readonly HashSet<(int Column, int Row)> _movingItemDropSlots = [];
-    private readonly Dictionary<DrawerItemViewModel, int> _observedDropItems = [];
-    private readonly Dictionary<Guid, (int Index, int Count)> _dropItemIndices = [];
-    private bool _isDropCacheTracking;
-    private bool _dropGridCacheDirty = true;
-    private int _dropGridCacheVersion = -1;
-    private int _dropMaxColumn;
-    private int _dropMaxRow;
-    private bool _movingItemDropSlotsDirty = true;
-    private Guid? _cachedMovingItemId;
-    private int _movingItemDropMaxColumn;
-    private bool _hasDropSlotResult;
-    private (int Column, int Row) _dropSlotTarget;
-    private Guid? _dropSlotMovingItemId;
-    private BoxSizeModeState _dropSlotSizeMode = BoxSizeModeState.Adaptive;
-    private bool _dropSlotUsesFixedBounds;
-    private bool _dropSlotIsAvailable;
-    private (int Column, int Row) _dropSlotResult;
+    private BoxItemLayout Layout => new(IsFixedSize ? _sizeMode : BoxSizeModeState.Adaptive, _occupiedColumns);
 
     public (int Column, int Row) GetGridSlot(
         double x,
@@ -64,9 +40,7 @@ public sealed partial class DesktopBoxViewModel
                 return (_previewColumn, _previewRow);
             }
 
-            EnsureDropGridCache();
-            var maxCol = _dropMaxColumn;
-            var maxRow = _dropMaxRow;
+            var (maxCol, maxRow) = _dropGrid.GetExtents(GridLayoutVersion);
 
             var contentRight = (maxCol + 1) * LayoutSettings.ItemSlotWidth;
             var contentBottom = (maxRow + 1) * LayoutSettings.ItemSlotHeight;
@@ -180,7 +154,7 @@ public sealed partial class DesktopBoxViewModel
 
     public (int Column, int Row) GetAvailableDropSlot(int targetColumn, int targetRow, Guid? movingItemId = null)
     {
-        TryGetCachedDropSlot(targetColumn, targetRow, movingItemId, useFixedBounds: false, out var slot);
+        _dropGrid.TryGetCachedDropSlot(GridLayoutVersion, Layout, targetColumn, targetRow, movingItemId, useFixedBounds: false, out var slot);
         return slot;
     }
 
@@ -207,211 +181,12 @@ public sealed partial class DesktopBoxViewModel
         Guid? movingItemId,
         out (int Column, int Row) slot)
     {
-        return TryGetCachedDropSlot(targetColumn, targetRow, movingItemId, IsFixedSize, out slot);
+        return _dropGrid.TryGetCachedDropSlot(GridLayoutVersion, Layout, targetColumn, targetRow, movingItemId, IsFixedSize, out slot);
     }
 
-    internal int GetDropItemCount(Guid? movingItemId)
-    {
-        EnsureDropGridCache();
-        return Items.Count - (movingItemId is Guid id && _dropItemIndices.TryGetValue(id, out var item)
-            ? item.Count
-            : 0);
-    }
+    internal int GetDropItemCount(Guid? movingItemId) => _dropGrid.GetDropItemCount(GridLayoutVersion, movingItemId);
 
-    internal int GetDropItemIndex(Guid itemId)
-    {
-        EnsureDropGridCache();
-        return _dropItemIndices.TryGetValue(itemId, out var item) ? item.Index : -1;
-    }
-
-    private bool TryGetCachedDropSlot(
-        int targetColumn,
-        int targetRow,
-        Guid? movingItemId,
-        bool useFixedBounds,
-        out (int Column, int Row) slot)
-    {
-        EnsureDropGridCache();
-        var target = (targetColumn, targetRow);
-        if (_hasDropSlotResult && _dropSlotTarget == target
-            && _dropSlotMovingItemId == movingItemId && _dropSlotSizeMode == _sizeMode
-            && _dropSlotUsesFixedBounds == useFixedBounds)
-        {
-            slot = _dropSlotResult;
-            return _dropSlotIsAvailable;
-        }
-
-        var occupiedSlots = _occupiedDropSlots;
-        var maxColumn = _dropMaxColumn;
-        if (movingItemId is Guid id)
-        {
-            if (_movingItemDropSlotsDirty || _cachedMovingItemId != id)
-            {
-                _movingItemDropSlots.Clear();
-                _movingItemDropMaxColumn = 0;
-                foreach (var item in Items)
-                {
-                    if (item.Id != id)
-                    {
-                        if (_movingItemDropSlots.Count == 0)
-                        {
-                            _movingItemDropMaxColumn = item.GridColumn;
-                        }
-                        else
-                        {
-                            _movingItemDropMaxColumn = Math.Max(_movingItemDropMaxColumn, item.GridColumn);
-                        }
-
-                        _movingItemDropSlots.Add((item.GridColumn, item.GridRow));
-                    }
-                }
-
-                _cachedMovingItemId = id;
-                _movingItemDropSlotsDirty = false;
-            }
-
-            occupiedSlots = _movingItemDropSlots;
-            maxColumn = _movingItemDropMaxColumn;
-        }
-
-        bool available;
-        if (useFixedBounds)
-        {
-            available = TryFindFreeSlotInFixedBounds(targetColumn, targetRow, occupiedSlots, out slot);
-        }
-        else
-        {
-            var normalized = NormalizeGridSlot(targetColumn, targetRow);
-            slot = FindFirstFreeSlot(normalized.Column, normalized.Row, occupiedSlots, maxColumn);
-            available = true;
-        }
-
-        _dropSlotTarget = target;
-        _dropSlotMovingItemId = movingItemId;
-        _dropSlotSizeMode = _sizeMode;
-        _dropSlotUsesFixedBounds = useFixedBounds;
-        _dropSlotResult = slot;
-        _dropSlotIsAvailable = available;
-        _hasDropSlotResult = true;
-        return available;
-    }
-
-    private void EnsureDropGridCache()
-    {
-        if (!_isDropCacheTracking)
-        {
-            _isDropCacheTracking = true;
-            Items.CollectionChanged += OnDropItemsChanged;
-            foreach (var item in Items)
-            {
-                ObserveDropItem(item);
-            }
-        }
-
-        if (!_dropGridCacheDirty && _dropGridCacheVersion == GridLayoutVersion)
-        {
-            return;
-        }
-
-        _occupiedDropSlots.Clear();
-        _dropItemIndices.Clear();
-        _dropMaxColumn = 0;
-        _dropMaxRow = 0;
-        for (var index = 0; index < Items.Count; index++)
-        {
-            var item = Items[index];
-            _occupiedDropSlots.Add((item.GridColumn, item.GridRow));
-            _dropMaxColumn = index == 0 ? item.GridColumn : Math.Max(_dropMaxColumn, item.GridColumn);
-            _dropMaxRow = index == 0 ? item.GridRow : Math.Max(_dropMaxRow, item.GridRow);
-            _dropItemIndices[item.Id] = _dropItemIndices.TryGetValue(item.Id, out var prior)
-                ? (prior.Index, prior.Count + 1)
-                : (index, 1);
-        }
-
-        _dropGridCacheVersion = GridLayoutVersion;
-        _dropGridCacheDirty = false;
-        _movingItemDropSlotsDirty = true;
-        _hasDropSlotResult = false;
-    }
-
-    private void OnDropItemsChanged(object? sender, NotifyCollectionChangedEventArgs e)
-    {
-        if (e.Action == NotifyCollectionChangedAction.Reset)
-        {
-            foreach (var item in _observedDropItems.Keys)
-            {
-                item.PropertyChanged -= OnDropItemPositionChanged;
-            }
-
-            _observedDropItems.Clear();
-            foreach (var item in Items)
-            {
-                ObserveDropItem(item);
-            }
-        }
-        else if (e.Action != NotifyCollectionChangedAction.Move)
-        {
-            if (e.OldItems is not null)
-            {
-                foreach (DrawerItemViewModel item in e.OldItems)
-                {
-                    var count = _observedDropItems[item];
-                    if (count == 1)
-                    {
-                        item.PropertyChanged -= OnDropItemPositionChanged;
-                        _observedDropItems.Remove(item);
-                    }
-                    else
-                    {
-                        _observedDropItems[item] = count - 1;
-                    }
-                }
-            }
-
-            if (e.NewItems is not null)
-            {
-                foreach (DrawerItemViewModel item in e.NewItems)
-                {
-                    ObserveDropItem(item);
-                }
-            }
-        }
-
-        _dropGridCacheDirty = true;
-        if (Items.Count == 0)
-        {
-            // Hidden windows release their item models. Release the drag cache's
-            // backing arrays too, instead of retaining a former large box's size.
-            _observedDropItems.TrimExcess();
-            _occupiedDropSlots.Clear();
-            _occupiedDropSlots.TrimExcess();
-            _movingItemDropSlots.Clear();
-            _movingItemDropSlots.TrimExcess();
-            _dropItemIndices.Clear();
-            _dropItemIndices.TrimExcess();
-        }
-    }
-
-    private void ObserveDropItem(DrawerItemViewModel item)
-    {
-        if (_observedDropItems.TryGetValue(item, out var count))
-        {
-            _observedDropItems[item] = count + 1;
-        }
-        else
-        {
-            _observedDropItems.Add(item, 1);
-            item.PropertyChanged += OnDropItemPositionChanged;
-        }
-    }
-
-    private void OnDropItemPositionChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName is null or "" or nameof(DrawerItemViewModel.GridColumn) or nameof(DrawerItemViewModel.GridRow))
-        {
-            _dropGridCacheDirty = true;
-        }
-    }
+    internal int GetDropItemIndex(Guid itemId) => _dropGrid.GetDropItemIndex(GridLayoutVersion, itemId);
 
     internal event Action<string>? FileMoveFailed;
 
@@ -448,11 +223,11 @@ public sealed partial class DesktopBoxViewModel
                 (int Column, int Row) slot;
                 if (IsFixedSize)
                 {
-                    if (!TryFindFreeSlotInFixedBounds(nextColumn, nextRow, reservedSlots, out slot)) break;
+                    if (!Layout.TryFindFreeSlotInFixedBounds(nextColumn, nextRow, reservedSlots, out slot)) break;
                 }
                 else
                 {
-                    slot = FindFirstFreeSlot(nextColumn, nextRow, reservedSlots);
+                    slot = Layout.FindFirstFreeSlot(nextColumn, nextRow, reservedSlots);
                 }
                 reservedSlots.Add(slot);
                 requests.Add(new FileImportRequest(path, slot.Column, slot.Row));
@@ -469,7 +244,7 @@ public sealed partial class DesktopBoxViewModel
             if (result.Failure is not null)
                 System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(result.Failure);
 
-            await LoadAsync();
+            await RefreshAfterCommitAsync();
             StatusText = importedIds.Count < pathList.Length
                 ? importedIds.Count > 0
                     ? Strings.Format("AddedItemsBoxIsFull", importedIds.Count)
@@ -485,7 +260,7 @@ public sealed partial class DesktopBoxViewModel
             {
                 try
                 {
-                    await LoadAsync();
+                    await RefreshAfterCommitAsync();
                 }
                 catch (Exception refreshException)
                 {
@@ -504,7 +279,7 @@ public sealed partial class DesktopBoxViewModel
         }
     }
 
-    public async Task<bool> DropDrawerItemAsync(Guid itemId, int targetColumn, int targetRow)
+    public async Task<bool> DropDrawerItemAsync(Guid itemId, int targetColumn, int targetRow, Guid? sourceBoxId = null)
     {
         if (IsBusy)
         {
@@ -515,6 +290,12 @@ public sealed partial class DesktopBoxViewModel
         {
             IsBusy = true;
             var currentItem = Items.FirstOrDefault(item => item.Id == itemId);
+            if (sourceBoxId.HasValue && (sourceBoxId == BoxId) != (currentItem is not null))
+            {
+                StatusText = Strings.Get("TheFileMovedToAnotherBoxRefreshAndTry");
+                return false;
+            }
+
             if (currentItem is not null)
             {
                 // 排序模式：盒内拖动不换位（显示顺序由排序键决定），落放为空操作。
@@ -539,7 +320,7 @@ public sealed partial class DesktopBoxViewModel
                     if (IsFixedSize)
                     {
                         // 硬约束：目标盒已满时拒绝跨盒移入。
-                        if (!TryFindFreeSlotInFixedBounds(targetColumn, targetRow, occupiedSlots, out targetSlot))
+                        if (!Layout.TryFindFreeSlotInFixedBounds(targetColumn, targetRow, occupiedSlots, out targetSlot))
                         {
                             StatusText = Strings.Get("TheDestinationBoxIsFull");
                             return false;
@@ -547,9 +328,9 @@ public sealed partial class DesktopBoxViewModel
                     }
                     else
                     {
-                        targetSlot = FindFirstFreeSlot(targetColumn, targetRow, occupiedSlots);
+                        targetSlot = Layout.FindFirstFreeSlot(targetColumn, targetRow, occupiedSlots);
                     }
-                    await _drawerService.MoveItemToBoxAsync(itemId, BoxId, targetSlot.Column, targetSlot.Row, capacity: FixedCapacity);
+                    await _drawerService.MoveItemToBoxAsync(itemId, BoxId, targetSlot.Column, targetSlot.Row, capacity: FixedCapacity, expectedBoxId: sourceBoxId);
                 }
                 else
                 {
@@ -560,10 +341,10 @@ public sealed partial class DesktopBoxViewModel
                         return false;
                     }
 
-                    await _drawerService.MoveItemToBoxAsync(itemId, BoxId, capacity: FixedCapacity);
+                    await _drawerService.MoveItemToBoxAsync(itemId, BoxId, capacity: FixedCapacity, expectedBoxId: sourceBoxId);
                 }
 
-                await LoadAsync();
+                await RefreshAfterCommitAsync();
             }
 
 
@@ -602,11 +383,11 @@ public sealed partial class DesktopBoxViewModel
                 desktopDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             }
 
-            var exportedPath = await _drawerService.ExportItemToDirectoryAsync(item.Id, desktopDirectory);
+            var exportedPath = await _drawerService.ExportItemToDirectoryAsync(item.Id, desktopDirectory, expectedBoxId: BoxId);
             await Task.Run(() => _shellChangeNotifier.NotifyFolderItemCreated(
                 exportedPath,
                 item.Model.ItemKind == ItemKind.Directory));
-            await LoadAsync();
+            await RefreshAfterCommitAsync();
             StatusText = Strings.Format("MovedToDesktop", Path.GetFileName(exportedPath));
             return true;
         }
@@ -625,7 +406,7 @@ public sealed partial class DesktopBoxViewModel
 
     private async Task MoveItemWithinBoxAsync(DrawerItemViewModel item, int targetColumn, int targetRow)
     {
-        var targetSlot = NormalizeGridSlot(targetColumn, targetRow);
+        var targetSlot = Layout.NormalizeGridSlot(targetColumn, targetRow);
         targetColumn = targetSlot.Column;
         targetRow = targetSlot.Row;
 
@@ -639,14 +420,14 @@ public sealed partial class DesktopBoxViewModel
             .Select(candidate => (candidate.GridColumn, candidate.GridRow))
             .ToHashSet();
         var availableSlot = IsFixedSize
-            ? TryFindFreeSlotInFixedBounds(targetColumn, targetRow, occupiedSlots, out var fixedSlot)
+            ? Layout.TryFindFreeSlotInFixedBounds(targetColumn, targetRow, occupiedSlots, out var fixedSlot)
                 ? fixedSlot
                 : (Column: item.GridColumn, Row: item.GridRow)
-            : FindFirstFreeSlot(targetColumn, targetRow, occupiedSlots);
+            : Layout.FindFirstFreeSlot(targetColumn, targetRow, occupiedSlots);
         targetColumn = availableSlot.Column;
         targetRow = availableSlot.Row;
 
-        await _drawerService.UpdateItemGridPositionAsync(item.Id, targetColumn, targetRow);
+        await _drawerService.UpdateItemGridPositionAsync(item.Id, targetColumn, targetRow, expectedBoxId: BoxId);
         item.SetGridPosition(targetColumn, targetRow, LayoutSettings);
         UpdateGridCanvasSize();
     }
@@ -655,7 +436,6 @@ public sealed partial class DesktopBoxViewModel
     {
         if (positionsChanged)
         {
-            _dropGridCacheDirty = true;
             GridLayoutVersion = unchecked(GridLayoutVersion + 1);
             OnPropertyChanged(nameof(GridLayoutVersion));
         }
@@ -664,11 +444,9 @@ public sealed partial class DesktopBoxViewModel
         // dragged over. Once tracking starts, preview resizing reuses the cache.
         int maxCol;
         int maxRow;
-        if (_isDropCacheTracking)
+        if (_dropGrid.IsTracking)
         {
-            EnsureDropGridCache();
-            maxCol = _dropMaxColumn;
-            maxRow = _dropMaxRow;
+            (maxCol, maxRow) = _dropGrid.GetExtents(GridLayoutVersion);
         }
         else
         {

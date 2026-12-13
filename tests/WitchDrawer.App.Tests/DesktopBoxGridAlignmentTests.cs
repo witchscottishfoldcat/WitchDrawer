@@ -20,6 +20,142 @@ namespace WitchDrawer.App.Tests;
 
 public sealed class DesktopBoxGridAlignmentTests
 {
+    [Fact]
+    public void GridContainers_FollowBoxStyleChangesAndKeepSelectionAligned()
+    {
+        RunOnSta(() =>
+        {
+            var model = CreateViewModel(BoxType.Normal, "6x6", true, true, true);
+            var window = LoadWindow(model, 1.25);
+            try
+            {
+                var list = (ListBox)window.FindName("IconList");
+                var now = DateTimeOffset.UtcNow;
+                var box = new Box(model.BoxId, model.Name, BoxType.Normal, null, 0, now, now);
+                foreach (var style in new[] { BoxVisualStyle.Modern, BoxVisualStyle.Pixel, BoxVisualStyle.Modern })
+                {
+                    model.UpdateBox(box, style);
+                    UpdateLayout(window);
+                    var container = Assert.IsType<ListBoxItem>(list.ItemContainerGenerator.ContainerFromIndex(0));
+                    var root = FindDescendant<Border>(container, border => border.Name == "Root");
+                    var outline = FindDescendant<Border>(container, border => border.Name == "SelectionOutline");
+                    var icon = FindDescendant<Image>(container, image => image.Name == "IconImage");
+                    Assert.True(DesktopIconMetrics.GetCanHover(container));
+                    Assert.Equal(style == BoxVisualStyle.Pixel, DesktopIconMetrics.GetIsPixelStyle(icon));
+                    Assert.Equal(root.CornerRadius, outline.CornerRadius);
+                    Assert.Equal(style == BoxVisualStyle.Pixel
+                        ? AppThemeManager.DesktopCorners.PixelItemRadius
+                        : model.LayoutSettings.ItemCornerRadius, root.CornerRadius);
+                    Assert.Equal(style == BoxVisualStyle.Pixel ? BitmapScalingMode.NearestNeighbor
+                        : BitmapScalingMode.HighQuality, RenderOptions.GetBitmapScalingMode(icon));
+                }
+
+                model.UpdateBox(box with { Type = BoxType.Drawer }, BoxVisualStyle.Modern);
+                UpdateLayout(window);
+                Assert.False(DesktopIconMetrics.GetCanHover(list));
+                model.UpdateBox(box with { Type = BoxType.Drawer }, BoxVisualStyle.Pixel);
+                UpdateLayout(window);
+                Assert.True(DesktopIconMetrics.GetCanHover(list));
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SurfaceShadow_TracksOpacityWithoutInterceptingClicks(bool controlCenter)
+    {
+        RunOnSta(() =>
+        {
+            var surface = new SurfaceBorder
+            {
+                IsControlCenter = controlCenter,
+                Background = Brushes.White,
+                CornerRadius = new CornerRadius(16),
+                Margin = new Thickness(20)
+            };
+            var host = new Grid { Children = { surface } };
+            host.Measure(new Size(180, 120));
+            host.Arrange(new Rect(0, 0, 180, 120));
+            host.UpdateLayout();
+            byte ShadowAlpha()
+            {
+                var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(180, 120, 96, 96, PixelFormats.Pbgra32);
+                bitmap.Render(host);
+                var pixel = new byte[4];
+                bitmap.CopyPixels(new Int32Rect(90, 101, 1, 1), pixel, 4, 0);
+                return pixel[3];
+            }
+
+            Assert.Null(surface.Effect);
+            Assert.Null(VisualTreeHelper.HitTest(host, new Point(90, 101)));
+            Assert.Same(surface, VisualTreeHelper.HitTest(host, new Point(90, 60))?.VisualHit);
+            var opaque = ShadowAlpha();
+            Assert.InRange(opaque, 1, 45);
+            surface.Background = new SolidColorBrush(Color.FromArgb(102, 255, 255, 255));
+            host.UpdateLayout();
+            Assert.InRange(ShadowAlpha(), 1, opaque - 1);
+            surface.Opacity = 0;
+            Assert.Equal(0, ShadowAlpha());
+        });
+    }
+
+    [Fact]
+    public void GridMeasurements_AreLocalToEachBoxAndFollowTheCurrentLayout()
+    {
+        RunOnSta(() =>
+        {
+            var first = new DesktopBoxLayoutSettings { IconSize = 26, IconFrameSize = 36 };
+            var second = new DesktopBoxLayoutSettings { IconSize = 44, IconFrameSize = 54 };
+            var list = new ListBox();
+            var other = new ListBox();
+            DesktopIconMetrics.SetLayout(list, first);
+            DesktopIconMetrics.SetLayout(other, second);
+            Assert.Equal(36d, list.FindResource("Grid.IconFrameSize"));
+            Assert.Equal(54d, other.FindResource("Grid.IconFrameSize"));
+            first.IconFrameSize = 40;
+            Assert.Equal(40d, list.FindResource("Grid.IconFrameSize"));
+            DesktopIconMetrics.SetLayout(list, second);
+            first.IconFrameSize = 50;
+            Assert.Equal(54d, list.FindResource("Grid.IconFrameSize"));
+            second.IsFileNameVisible = true;
+            Assert.Equal(Visibility.Visible, list.FindResource("Grid.FileNameVisibility"));
+            DesktopIconMetrics.SetLayout(list, null);
+            Assert.Null(list.TryFindResource("Grid.IconFrameSize"));
+        });
+    }
+
+    [Theory]
+    [InlineData(1.0)]
+    [InlineData(1.25)]
+    [InlineData(1.5)]
+    public void MappingGridUpdatesFileNamesWithoutRecreatingTheWindow(double dpi)
+    {
+        RunOnSta(() =>
+        {
+            var model = CreateViewModel(BoxType.Mapping, "6x6", true, false, false);
+            var window = LoadWindow(model, dpi);
+            try
+            {
+                var list = (ListBox)window.FindName("IconList");
+                foreach (var visible in new[] { false, true, false })
+                {
+                    model.ApplyFileNameVisibility(visible);
+                    UpdateLayout(window);
+                    var tile = list.ItemContainerGenerator.ContainerFromIndex(0);
+                    var label = FindDescendant<TextBlock>(tile, text => text.Text == model.Items[0].DisplayName);
+                    Assert.Equal(visible ? Visibility.Visible : Visibility.Collapsed, label.Visibility);
+                    if (visible) Assert.True(label.ActualHeight > 0);
+                }
+            }
+            finally { window.Close(); }
+        });
+    }
+
     [Theory]
     [InlineData(1.0)]
     [InlineData(1.25)]
@@ -638,6 +774,7 @@ public sealed class DesktopBoxGridAlignmentTests
         root.SetAttributeValue(XNamespace.Xmlns + "infra", "clr-namespace:WitchDrawer.App.Infrastructure;assembly=WitchDrawer.App");
         root.Element(p + "Window.Resources")!.Element(p + "ResourceDictionary")!
             .Add(appResources.Elements());
+        TestXaml.QualifyAttachedProperties(root);
         foreach (var element in root.DescendantsAndSelf())
         {
             if (element.Name.NamespaceName.StartsWith("clr-namespace:", StringComparison.Ordinal)

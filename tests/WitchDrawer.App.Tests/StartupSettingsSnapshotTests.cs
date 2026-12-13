@@ -167,6 +167,33 @@ public sealed class StartupSettingsSnapshotTests
         }
     }
 
+    [Fact]
+    public async Task StartupItems_KeepGridOrderAndDiscardUnusedRowsAfterCommit()
+    {
+        var root = CreateTempRoot();
+        try
+        {
+            var (service, _) = await CreateServiceAsync(root);
+            var first = await service.CreateBoxAsync("first", BoxType.Mapping);
+            var second = await service.CreateBoxAsync("second", BoxType.Mapping);
+            var empty = await service.CreateBoxAsync("empty", BoxType.Normal);
+            var file = Path.Combine(root, "mapped.txt");
+            await File.WriteAllTextAsync(file, "payload");
+            var right = await service.ImportPathAsync(first.Id, file, 1, 0);
+            var left = await service.ImportPathAsync(first.Id, file, 0, 0);
+            await service.ImportPathAsync(second.Id, file, 0, 0);
+
+            var snapshot = await StartupBoxItems.ReadAsync(service, [first.Id, second.Id, empty.Id]);
+            var revision = service.Changes.Revision;
+            Assert.Equal([left.Id, right.Id], snapshot.Take(first.Id, revision)!.Select(item => item.Id));
+            Assert.Null(snapshot.Take(first.Id, revision));
+            Assert.Empty(snapshot.Take(empty.Id, revision)!);
+            await service.ImportPathAsync(second.Id, file, 1, 0);
+            Assert.Null(snapshot.Take(second.Id, service.Changes.Revision));
+        }
+        finally { DeleteTempRoot(root); }
+    }
+
     private static async Task<(DrawerService Service, DrawerRepository Repository)> CreateServiceAsync(string root)
     {
         var paths = new AppPaths(root);

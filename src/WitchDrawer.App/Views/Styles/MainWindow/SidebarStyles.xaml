@@ -103,4 +103,97 @@
         <Setter Property="RadiusY" Value="1.2" />
         <Setter Property="Fill" Value="{DynamicResource AccentBrush}" />
     </Style>
+
+    <DataTemplate x:Key="SidebarBoxTemplate">
+        <Grid ToolTip="{Binding StorageLabel}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="38" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Border x:Name="BadgeBorder"
+                    Width="32"
+                    Height="32"
+                    CornerRadius="10"
+                    Background="{DynamicResource AccentSoftBrush}"
+                    BorderThickness="0">
+                <Grid Width="18" Height="18">
+                    <Viewbox x:Name="NormalBoxIcon"
+                             Width="18"
+                             Height="18"
+                             Stretch="Uniform">
+                        <Canvas Width="18" Height="18">
+                            <Path Style="{StaticResource SidebarBoxIconPathStyle}"
+                                  Data="M 3.75,7.15 L 14.25,7.15 L 13.9,13.95 C 13.85,14.85 13.1,15.55 12.2,15.55 L 5.8,15.55 C 4.9,15.55 4.15,14.85 4.1,13.95 Z M 3.3,3.15 L 14.7,3.15 C 15.3,3.15 15.8,3.65 15.8,4.25 L 15.8,5.75 C 15.8,6.35 15.3,6.85 14.7,6.85 L 3.3,6.85 C 2.7,6.85 2.2,6.35 2.2,5.75 L 2.2,4.25 C 2.2,3.65 2.7,3.15 3.3,3.15 Z M 7,10.35 L 11,10.35" />
+                        </Canvas>
+                    </Viewbox>
+                    <Viewbox x:Name="MappingBoxIcon"
+                             Width="18"
+                             Height="18"
+                             Stretch="Uniform"
+                             Visibility="Collapsed">
+                        <Canvas Width="18" Height="18">
+                            <Path Style="{StaticResource SidebarBoxIconPathStyle}"
+                                  Data="M 7.4,11.5 L 5.8,13.1 C 4.7,14.2 3,14.2 1.9,13.1 C 0.8,12 0.8,10.3 1.9,9.2 L 4.4,6.7 C 5.5,5.6 7.2,5.6 8.3,6.7 M 10.6,6.5 L 12.2,4.9 C 13.3,3.8 15,3.8 16.1,4.9 C 17.2,6 17.2,7.7 16.1,8.8 L 13.6,11.3 C 12.5,12.4 10.8,12.4 9.7,11.3 M 6.6,11.4 L 11.4,6.6" />
+                        </Canvas>
+                    </Viewbox>
+                    <Viewbox x:Name="TodoBoxIcon"
+                             Width="18"
+                             Height="18"
+                             Stretch="Uniform"
+                             Visibility="Collapsed">
+                        <Canvas Width="18" Height="18">
+                            <Path Style="{StaticResource SidebarBoxIconPathStyle}"
+                                  Data="M 5.15,2.35 L 12.85,2.35 C 14.4,2.35 15.65,3.6 15.65,5.15 L 15.65,12.85 C 15.65,14.4 14.4,15.65 12.85,15.65 L 5.15,15.65 C 3.6,15.65 2.35,14.4 2.35,12.85 L 2.35,5.15 C 2.35,3.6 3.6,2.35 5.15,2.35 Z M 5.45,9.15 L 8.05,11.75 L 12.85,6.55" />
+                        </Canvas>
+                    </Viewbox>
+                    <Viewbox x:Name="DrawerBoxIcon"
+                             Width="18"
+                             Height="18"
+                             Stretch="Uniform"
+                             Visibility="Collapsed">
+                        <Canvas Width="18" Height="18">
+                            <Rectangle Canvas.Left="3.25"
+                                       Canvas.Top="3.25"
+                                       Style="{StaticResource SidebarBoxIconCellStyle}" />
+                            <Rectangle Canvas.Left="10.5"
+                                       Canvas.Top="3.25"
+                                       Style="{StaticResource SidebarBoxIconCellStyle}" />
+                            <Rectangle Canvas.Left="3.25"
+                                       Canvas.Top="10.5"
+                                       Style="{StaticResource SidebarBoxIconCellStyle}" />
+                            <Rectangle Canvas.Left="10.5"
+                                       Canvas.Top="10.5"
+                                       Style="{StaticResource SidebarBoxIconCellStyle}" />
+                        </Canvas>
+                    </Viewbox>
+                </Grid>
+            </Border>
+            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="4,0,0,0">
+                <TextBlock Text="{Binding Name}"
+                           FontWeight="SemiBold"
+                            FontSize="13.5"
+                           Foreground="{DynamicResource TextPrimaryBrush}"
+                           TextTrimming="CharacterEllipsis" />
+                <TextBlock Text="{Binding Description}"
+                           Foreground="{DynamicResource TextMutedBrush}"
+                            FontSize="11"
+                           Margin="0,1,0,0"
+                           TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+        </Grid>
+        <DataTemplate.Triggers>
+            <DataTrigger Binding="{Binding Type}" Value="Mapping">
+                <Setter TargetName="NormalBoxIcon" Property="Visibility" Value="Collapsed" />
+                <Setter TargetName="MappingBoxIcon" Property="Visibility" Value="Visible" />
+            </DataTrigger>
+            <DataTrigger Binding="{Binding Type}" Value="Todo">
+                <Setter TargetName="NormalBoxIcon" Property="Visibility" Value="Collapsed" />
+                <Setter TargetName="TodoBoxIcon" Property="Visibility" Value="Visible" />
+            </DataTrigger>
+            <DataTrigger Binding="{Binding Type}" Value="Drawer">
+                <Setter TargetName="NormalBoxIcon" Property="Visibility" Value="Collapsed" />
+                <Setter TargetName="DrawerBoxIcon" Property="Visibility" Value="Visible" />
+            </DataTrigger>
+        </DataTemplate.Triggers>
+    </DataTemplate>
 </ResourceDictionary>

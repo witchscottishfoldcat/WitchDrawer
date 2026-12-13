@@ -203,6 +203,45 @@ public sealed class IconDemandTests
     }
 
     [Fact]
+    public async Task CompletedCache_RespectsPixelBudgetAndKeepsRecentlyUsedIcons()
+    {
+        var counts = new ConcurrentDictionary<string, int>();
+        var cache = new ShellIconCache((path, _, _) =>
+        {
+            counts.AddOrUpdate(System.IO.Path.GetFileName(path), 1, (_, count) => count + 1);
+            return CreateIcon();
+        }, maxCachedBytes: 2 * 32 * 32 * 4);
+        var a = await cache.GetIconAsync("a.txt", false, 32);
+        await cache.GetIconAsync("b.txt", false, 32);
+        Assert.Same(a, await cache.GetIconAsync("a.txt", false, 32));
+        await cache.GetIconAsync("c.txt", false, 32);
+        await cache.GetIconAsync("large.txt", false, 256);
+        await cache.GetIconAsync("large.txt", false, 256);
+        Assert.Same(a, await cache.GetIconAsync("a.txt", false, 32));
+        await cache.GetIconAsync("b.txt", false, 32);
+        Assert.Equal(1, counts["a.txt"]);
+        Assert.Equal(2, counts["b.txt"]);
+        Assert.Equal(2, counts["large.txt"]);
+    }
+
+    [Fact]
+    public void LastConsumer_ReleasesImageAndVisibleAgainCanReuseIt()
+    {
+        var icon = CreateIcon();
+        icon.Freeze();
+        var item = CreateItem("visible.txt", (_, _, _, _) => Task.FromResult<ImageSource?>(icon));
+        var first = item.AcquireIconDemand();
+        var second = item.AcquireIconDemand();
+        first.Dispose();
+        Assert.Same(icon, item.IconImage);
+        second.Dispose();
+        Assert.Null(item.IconImage);
+        Assert.False(item.HasIcon);
+        using var next = item.AcquireIconDemand();
+        Assert.Same(icon, item.IconImage);
+    }
+
+    [Fact]
     public void ViewModel_DemandIsSharedAndSizeChangesOnlyRequestIconsWithActiveConsumers()
     {
         var requests = new List<(int Size, CancellationToken Token)>();

@@ -238,6 +238,21 @@ public sealed class DesktopToolWindow
         return true;
     }
 
+    private bool _showingDesktop;
+
+    public void MaintainDesktopOwner()
+    {
+        if (!IsAlive || _desktopOwnershipSuspendedForInput) return;
+        var previousOwner = _desktopOwner;
+        if (!TryAttachToDesktop()) return;
+        var desktop = DesktopShellHost.UsesLegacyDesktopHost &&
+            ForegroundWindowMonitor.IsDesktopWindow(ForegroundWindowMonitor.GetCurrentForegroundWindow());
+        if (_desktopOwner == previousOwner && desktop == _showingDesktop) return;
+        _showingDesktop = desktop;
+        if (desktop) RaiseAboveDesktopSurface();
+        else SendToBottom();
+    }
+
     public void RefreshDesktopHostForShowDesktop()
     {
         // Wallpaper/Explorer changes may migrate the view between Progman and

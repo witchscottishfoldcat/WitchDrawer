@@ -136,16 +136,9 @@ public partial class App : Application
             logger.Info("Database path: " + paths.DatabasePath);
 
             // 数据初始化（恢复未完成操作 → 修复存储路径 → 默认盒子检查）整体在后台线程；
-            // 随后用一次数据库查询生成全部启动设置的快照，主窗口与桌面盒子共享，
-            // 避免逐盒逐项重复打开连接读取。
-            var (startupSettings, quickPanelHotKey) = await InitializeDataAndLoadStartupStateAsync(
-                drawerService,
-                quickPanelHotKeySettings);
-            startupTimer.Mark("数据初始化完成（恢复 → 路径修复 → 默认盒子）");
-            startupTimer.Mark($"启动设置快照就绪（{startupSettings.Count} 项，单次查询）");
-            LocalizationProvider.Instance.Apply(AppLanguage.Resolve(
-                startupSettings.Get(AppLanguage.SettingKey), CultureInfo.CurrentUICulture));
-            AppThemeManager.Apply(LoadSavedTheme(startupSettings));
+            // 随后用一次数据库查询生成全部启动设置的快照，主窗口与桌面盒子共享。
+            // 界面构建与数据库恢复并行，显示窗口和注册热键前等待恢复完成。
+            var startupState = InitializeDataAndLoadStartupStateAsync(drawerService, quickPanelHotKeySettings);
 
             var quickPanelViewModel = new QuickPanelViewModel(
                 drawerService,
@@ -165,16 +158,28 @@ public partial class App : Application
                 settings, updates, archive, maintenance, operations);
             _pluginService = new PluginService(paths, typeof(App).Assembly.GetName().Version!,
                 Path.Combine(AppContext.BaseDirectory, "plugins", "catalog.json"), logger);
-            _pluginRuntime = new PluginRuntime(_pluginService, logger, Dispatcher);
-            mainViewModel.Plugins = new PluginsViewModel(_pluginService, _pluginRuntime, logger);
+            var alignment = new DesktopAlignment();
+            _pluginRuntime = new PluginRuntime(_pluginService, logger, Dispatcher) { Alignment = alignment };
+            mainViewModel.Plugins = new PluginsViewModel(_pluginService, _pluginRuntime, logger, DialogService.Shared, ExternalLinkLauncher.OpenAsync);
             _mainWindow = new MainWindow(
                 mainViewModel,
                 () => new QuickPanelWindow(quickPanelViewModel),
                 logger,
                 quickPanelHotKeySettings,
-                quickPanelHotKey);
-            StartSingleInstanceServer(logger);
+                silentStart);
             startupTimer.Mark("主窗口构建完成");
+            var (startupSettings, quickPanelHotKey) = await startupState;
+            startupTimer.Mark($"启动数据与设置就绪（{startupSettings.Count} 项，单次查询）");
+            LocalizationProvider.Instance.Apply(AppLanguage.Resolve(
+                startupSettings.Get(AppLanguage.SettingKey), CultureInfo.CurrentUICulture));
+            AppThemeManager.Apply(LoadSavedTheme(startupSettings));
+
+            // Give the dispatcher a turn between parsing BAML, creating the native
+            // window and performing its first layout. No partially initialized UI is shown.
+            await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
+            if (Volatile.Read(ref _shutdownStarted) != 0) return;
+            _mainWindow.InitializeMessageSource(quickPanelHotKey);
+            startupTimer.Mark("窗口消息源就绪");
             var refreshCoordinator = new StartupBoxRefreshCoordinator();
 
             // 这些事件处理器是 async void：刷新期间的异常（如 SQLite 写入失败）会直接逃出
@@ -262,21 +267,21 @@ public partial class App : Application
                     "RecoverDesktopHostsAsync",
                     logger);
             MainWindow = _mainWindow;
-            if (silentStart)
+            if (!silentStart)
             {
-                _mainWindow.MinimizeToTray();
-            }
-            else
-            {
+                await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
+                if (Volatile.Read(ref _shutdownStarted) != 0) return;
                 _mainWindow.Show();
             }
             startupTimer.Mark(silentStart ? "主窗口已隐藏（静默启动）" : "主窗口已显示");
+            uiStallMonitor.BeginInteractivePhase();
+            StartSingleInstanceServer(logger);
             if (!silentStart)
             {
                 // Show() 返回时首帧还在派发器队列里。让渲染先完成，再继续
                 // 初始化托盘与桌面盒子；静默启动没有首帧，不需要这一轮调度。
                 await System.Windows.Threading.Dispatcher.Yield(
-                    System.Windows.Threading.DispatcherPriority.Input);
+                    System.Windows.Threading.DispatcherPriority.ContextIdle);
             }
 
             if (Volatile.Read(ref _shutdownStarted) != 0)
@@ -294,7 +299,7 @@ public partial class App : Application
                 logger,
                 boxVisualStyleStore,
                 boxPositionLockStateStore,
-                () => mainViewModel.Settings.IsDesktopDoubleClickEnabled);
+                () => mainViewModel.Settings.IsDesktopDoubleClickEnabled) { Alignment = alignment, Layer = _pluginRuntime.Layer };
             _desktopBoxManager = desktopBoxManager;
             desktopBoxManager.ShowDesktopActivated += (_, _) =>
                 _mainWindow.SendBehindDesktop();
@@ -329,6 +334,8 @@ public partial class App : Application
                 _mainWindow.SetLayoutBackupSlotState(state.Slot, state.HasBackup);
             }
             startupTimer.Mark("布局备份状态就绪（启动快照）");
+            await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
+            if (Volatile.Read(ref _shutdownStarted) != 0) return;
 
             await mainViewModel.LoadAsync(startupSettings);
             if (Volatile.Read(ref _shutdownStarted) != 0)
@@ -365,17 +372,17 @@ public partial class App : Application
                     drawerService.RecoveryWarnings.Take(3));
                 logger.Error(new IOException(details), "File move recovery needs attention.");
                 mainViewModel.ReportStatus(Strings.Get("SomeFileMovesNeedManualReviewOtherBoxesRemain"));
-                MessageBox.Show(
+                DialogService.Shared.Notify(
                     Strings.Get("SomeFileMovesCouldNotBeRecoveredAutomaticallyAll")
                     + Environment.NewLine + details,
-                    Strings.Get("WitchDrawerFileRecovery"),
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Warning);
+                    Strings.Get("WitchDrawerFileRecovery"));
             }
-            startupTimer.Mark("启动完成");
             await updateService.ConfirmUpdateStartupAsync();
-            if (Volatile.Read(ref _shutdownStarted) == 0)
-                FireAndForget.Run(_pluginRuntime.EnsureInitializedAsync(), logger, "Plugin restore failed.");
+            if (Volatile.Read(ref _shutdownStarted) != 0) return;
+            await FireAndForget.ObserveAsync(_pluginRuntime.EnsureInitializedAsync(), logger, "Plugin restore failed.");
+            if (Volatile.Read(ref _shutdownStarted) != 0) return;
+            await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
+            startupTimer.Mark("启动完成");
         }
         catch (Exception exception)
         {
@@ -409,10 +416,10 @@ public partial class App : Application
             QuickPanelHotKeySettingsStore quickPanelHotKeySettings,
             CancellationToken cancellationToken = default)
     {
-        await drawerService.InitializeAsync(cancellationToken);
+        await drawerService.InitializeAsync(cancellationToken).ConfigureAwait(false);
         var settings = new StartupSettingsSnapshot(
-            await drawerService.GetAllSettingsAsync(cancellationToken));
-        var hotKey = await quickPanelHotKeySettings.LoadAsync(cancellationToken, settings);
+            await drawerService.GetAllSettingsAsync(cancellationToken).ConfigureAwait(false));
+        var hotKey = await quickPanelHotKeySettings.LoadAsync(cancellationToken, settings).ConfigureAwait(false);
         return (settings, hotKey);
     }
 
@@ -603,33 +610,16 @@ public partial class App : Application
     }
 
     private bool ConfirmSilentMove(IReadOnlyList<FileMoveRequest> moves)
-    {
-        var desktop = Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory);
-        var sources = moves.Select(move => new MoveSource(move.SourcePath)).ToArray();
-        var fromPublicDesktop = sources.Any(source =>
-            string.Equals(source.Directory, desktop, StringComparison.OrdinalIgnoreCase));
-        return Dispatcher.Invoke(() =>
-        {
-            if (Volatile.Read(ref _shutdownStarted) != 0) return false;
-            var dialog = new MovePermissionWindow(sources, fromPublicDesktop);
-            if (_mainWindow is { IsVisible: true, IsActive: true, WindowState: not WindowState.Minimized })
-            {
-                dialog.Owner = _mainWindow;
-                dialog.WindowStartupLocation = WindowStartupLocation.CenterOwner;
-            }
-            return dialog.ShowDialog() == true;
-        });
-    }
+        => Dispatcher.Invoke(() => Volatile.Read(ref _shutdownStarted) == 0
+            && DialogService.Shared.ConfirmMove(moves));
 
     private static Task<bool> ConfirmUpdateAsync(UpdateCheckResult result)
     {
         var versionText = $"v{result.LatestVersion.Major}.{result.LatestVersion.Minor}.{result.LatestVersion.Build}";
-        var choice = MessageBox.Show(
+        var choice = DialogService.Shared.Confirm(
             Strings.Format("VersionIsAvailableNNUpdateNowNTheUpdateWill", versionText),
-            Strings.Get("UpdateAvailable"),
-            MessageBoxButton.OKCancel,
-            MessageBoxImage.Question);
-        return Task.FromResult(choice == MessageBoxResult.OK);
+            Strings.Get("UpdateAvailable"));
+        return Task.FromResult(choice);
     }
 
     private async Task PerformShutdownAsync()

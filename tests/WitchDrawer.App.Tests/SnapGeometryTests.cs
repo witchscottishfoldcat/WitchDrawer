@@ -136,16 +136,30 @@ public sealed class SnapGeometryTests
     }
 
     [Fact]
-    public void MultipleAlignments_LastMatchWinsAndGuideRangeUnions()
+    public void NearestWinsAndOnlyMatchingLinesMergeRegardlessOfOrder()
     {
-        var snap = Evaluate(
-            new Rect(103, 200, 100, 100),
-            new Rect(97, 400, 100, 100));
-
-        Assert.Equal(97, snap.SnappedVisibleLeft);
-        Assert.Equal(97, snap.VerticalGuideX);
+        var near = new Rect(102, 300, 100, 100);
+        var same = new Rect(102, 400, 100, 100);
+        var far = new Rect(97, 700, 100, 100);
+        var snap = Evaluate(near, same, far);
+        Assert.Equal(snap, Evaluate(far, same, near));
+        Assert.Equal(102, snap.SnappedVisibleLeft);
+        Assert.Equal(102, snap.VerticalGuideX);
         Assert.Equal(100, snap.VerticalGuideYMin);
         Assert.Equal(500, snap.VerticalGuideYMax);
+        Assert.Equal(Evaluate(near, far with { X = 98 }), Evaluate(far with { X = 98 }, near));
+    }
+
+    [Fact]
+    public void PreviousLineResistsJitterButReleasesOnExactMatchOrOutsideThreshold()
+    {
+        var first = new Rect(97, 400, 100, 100);
+        var second = new Rect(102, 300, 100, 100);
+        var previous = Evaluate(first);
+        var snap = SnapGeometry.Evaluate(Dragged, [first, second], Threshold, Gap, previous);
+        Assert.Equal(97, snap.SnappedVisibleLeft);
+        Assert.Equal(102, SnapGeometry.Evaluate(Dragged with { X = 102 }, [first, second], Threshold, Gap, snap).SnappedVisibleLeft);
+        Assert.Null(SnapGeometry.Evaluate(Dragged with { X = 108 }, [first], Threshold, Gap, snap).SnappedVisibleLeft);
     }
 
     [Fact]

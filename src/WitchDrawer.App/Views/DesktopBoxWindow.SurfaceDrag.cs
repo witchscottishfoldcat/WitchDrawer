@@ -11,6 +11,20 @@ namespace WitchDrawer.App.Views;
 /// </summary>
 public partial class DesktopBoxWindow
 {
+    private DesktopAlignment? _alignment;
+
+    internal void AttachAlignment(DesktopAlignment alignment)
+    {
+        _alignment = alignment;
+        alignment.Register(this, GetVisibleBoundsPixels);
+    }
+
+    private void DragWithAlignment()
+    {
+        if (_alignment is null) DragMove();
+        else _alignment.DragMove(this, DragMove, MoveToVisibleOriginPixels);
+    }
+
     private void OnDrawerSurfacePreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (_isPositionLocked
@@ -27,7 +41,7 @@ public partial class DesktopBoxWindow
         _isSurfaceDragging = true;
         try
         {
-            DragMove();
+            DragWithAlignment();
             QueueSendToBottom();
             if (_positionChangedCallback is not null
                 && HasPositionChanged(originBeforeDrag, GetVisibleBoundsPixels()))
@@ -75,7 +89,7 @@ public partial class DesktopBoxWindow
             _isSurfaceDragging = true;
             try
             {
-                DragMove();
+                DragWithAlignment();
                 QueueSendToBottom();
                 if (_positionChangedCallback is not null
                     && HasPositionChanged(originBeforeDrag, GetVisibleBoundsPixels()))

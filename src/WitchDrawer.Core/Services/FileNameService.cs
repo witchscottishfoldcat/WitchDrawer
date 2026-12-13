@@ -8,7 +8,23 @@ internal static class FileNameService
         ISet<string>? reservedTargets = null)
     {
         Directory.CreateDirectory(directory);
+        return AllocatePath(directory, originalName, isDirectory, reservedTargets, null);
+    }
 
+    internal sealed class Batch(string directory, ISet<string> reserved)
+    {
+        private readonly Dictionary<(string Name, bool Directory), int> _nextSuffix = new();
+
+        internal string Allocate(string name, bool isDirectory)
+        {
+            if (string.IsNullOrEmpty(name)) throw new InvalidOperationException("A volume root cannot be imported.");
+            return AllocatePath(directory, name, isDirectory, reserved, _nextSuffix);
+        }
+    }
+
+    private static string AllocatePath(string directory, string originalName, bool isDirectory,
+        ISet<string>? reservedTargets, Dictionary<(string, bool), int>? nextSuffix)
+    {
         var candidate = Path.Combine(directory, originalName);
         if (!Exists(candidate) && (reservedTargets is null || reservedTargets.Add(PathSafety.GetComparisonPath(candidate))))
         {
@@ -18,7 +34,8 @@ internal static class FileNameService
         var name = isDirectory ? originalName : Path.GetFileNameWithoutExtension(originalName);
         var extension = isDirectory ? string.Empty : Path.GetExtension(originalName);
 
-        for (var index = 1; index < 10_000; index++)
+        var key = (originalName, isDirectory);
+        for (var index = nextSuffix?.GetValueOrDefault(key, 1) ?? 1; index < 10_000; index++)
         {
             var suffix = $" ({index})";
             // NTFS limits each filename to 255 UTF-16 code units, independently
@@ -30,6 +47,7 @@ internal static class FileNameService
             candidate = Path.Combine(directory, boundedName + suffix + boundedExtension);
             if (!Exists(candidate) && (reservedTargets is null || reservedTargets.Add(PathSafety.GetComparisonPath(candidate))))
             {
+                if (nextSuffix is not null) nextSuffix[key] = index + 1;
                 return candidate;
             }
         }

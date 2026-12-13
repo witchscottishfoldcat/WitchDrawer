@@ -11,6 +11,7 @@ using System.Xml.Linq;
 using CommunityToolkit.Mvvm.Input;
 using WitchDrawer.App.Controls;
 using WitchDrawer.App.ViewModels;
+using WitchDrawer.App.Views;
 using WitchDrawer.Core.Logging;
 using WitchDrawer.Core.Models;
 using WitchDrawer.Core.Services;
@@ -179,7 +180,24 @@ public sealed class TodoEditorInteractionTests
             var list = Assert.Single(Descendants<ListBox>(content), candidate =>
                 ReferenceEquals(candidate.ItemsSource, model.TodoItems));
             Assert.Equal(empty ? Visibility.Collapsed : Visibility.Visible, list.Visibility);
-            if (empty) return Task.CompletedTask;
+            var panel = Assert.Single(Descendants<DesktopTodoPanel>(content));
+            var composer = (Grid)panel.FindName("Composer");
+            Assert.Empty(composer.Children);
+            if (empty)
+            {
+                composer.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
+                {
+                    RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent
+                });
+                var input = Assert.IsType<TextBox>(Assert.Single(composer.Children.Cast<UIElement>()));
+                Assert.Same(input, panel.EnsureComposer());
+                content.UpdateLayout();
+                Assert.Same(model, input.DataContext);
+                input.SetCurrentValue(TextBox.TextProperty, "待办输入");
+                input.GetBindingExpression(TextBox.TextProperty)!.UpdateSource();
+                Assert.Equal("待办输入", model.NewTodoTitle);
+                return Task.CompletedTask;
+            }
             var rows = Descendants<ListBoxItem>(list).ToArray();
             Assert.InRange(rows.Length, 1, 20);
             var editor = Assert.Single(Descendants<TodoTitleEditor>(rows[0]));
@@ -198,7 +216,8 @@ public sealed class TodoEditorInteractionTests
                 encoder.Save(stream);
             }
 
-            var filter = (System.Windows.Controls.Primitives.ToggleButton)window.FindName("OnlyPendingToggle");
+            var filter = Assert.Single(Descendants<System.Windows.Controls.Primitives.ToggleButton>(content),
+                button => button.Name == "OnlyPendingToggle");
             var first = model.TodoItems[0];
             first.Update(first.Model with { IsCompleted = true });
             filter.IsChecked = true;
@@ -220,6 +239,46 @@ public sealed class TodoEditorInteractionTests
             model.Undo.Clear();
             window.Close();
         }
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task DetailView_FoldsOnlyCompletedRowsAndKeepsArchiveAvailable() => RunOnStaAsync(() =>
+    {
+        var now = DateTimeOffset.UtcNow;
+        var model = new TodoBoxDetailViewModel(
+            new TodoService(new DrawerRepository("unused-section-test.db")), NullAppLogger.Instance);
+        var boxId = Guid.NewGuid();
+        var active = new TodoItemViewModel(new TodoItem(Guid.NewGuid(), boxId, "准备周会", false, 0, now, now));
+        var done = new TodoItemViewModel(new TodoItem(Guid.NewGuid(), boxId, "整理资料", true, 1, now, now));
+        model.ActiveTodos.Add(active);
+        model.CompletedTodos.Add(done);
+        var view = LoadDetailView();
+        view.DataContext = model;
+        void Layout()
+        {
+            view.Measure(new Size(640, 420));
+            view.Arrange(new Rect(0, 0, 640, 420));
+            view.UpdateLayout();
+        }
+
+        Layout();
+        var list = Assert.Single(Descendants<ListBox>(view));
+        Assert.Equal(3, list.Items.Count);
+        Assert.Same(active, list.Items[0]);
+        Assert.Same(done, list.Items[2]);
+        Assert.Equal(2, Descendants<TodoTitleEditor>(view).Count());
+        var toggle = Assert.Single(Descendants<System.Windows.Controls.Primitives.ToggleButton>(view));
+        toggle.SetCurrentValue(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty, false);
+        Layout();
+        Assert.False(model.CompletedExpanded);
+        Assert.Equal(2, list.Items.Count);
+        Assert.Same(active, Assert.Single(Descendants<TodoTitleEditor>(view)).DataContext);
+        Assert.Contains(Descendants<Button>(view), button => ReferenceEquals(button.Command, model.ArchiveCompletedCommand));
+        model.CompletedExpanded = true;
+        Layout();
+        Assert.Equal(3, list.Items.Count);
+        Assert.Same(done, list.Items[2]);
         return Task.CompletedTask;
     });
 
@@ -250,6 +309,7 @@ public sealed class TodoEditorInteractionTests
             if (attribute.Value.StartsWith("clr-namespace:") && !attribute.Value.Contains(";assembly="))
                 attribute.Value += ";assembly=WitchDrawer.App";
         }
+        TestXaml.QualifyAttachedProperties(root);
         foreach (var element in root.DescendantsAndSelf())
         {
             if (element.Name.NamespaceName.StartsWith("clr-namespace:") &&

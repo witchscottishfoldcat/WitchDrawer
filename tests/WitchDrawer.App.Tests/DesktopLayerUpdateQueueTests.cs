@@ -29,6 +29,27 @@ public sealed class DesktopLayerUpdateQueueTests
     });
 
     [Fact]
+    public void RateLimitedBurst_SchedulesOneFinalRepair() => RunSta(() =>
+    {
+        var dispatcher = Dispatcher.CurrentDispatcher;
+        var frame = new DispatcherFrame();
+        var calls = 0;
+        using var queue = new DesktopLayerUpdateQueue(dispatcher, () =>
+        {
+            if (++calls == 2) frame.Continue = false;
+        }, error => throw error, minimumIntervalMs: 80);
+        queue.Request();
+        Pump();
+        for (var tick = 0; tick < 100; tick++) queue.Request();
+        var timeout = new DispatcherTimer(TimeSpan.FromSeconds(2), DispatcherPriority.Normal,
+            (_, _) => frame.Continue = false, dispatcher);
+        try { Dispatcher.PushFrame(frame); }
+        finally { timeout.Stop(); }
+        Pump();
+        Assert.Equal(2, calls);
+    });
+
+    [Fact]
     public void SelfNotifications_DoNotQueueAnotherRepair() => RunSta(() =>
     {
         var calls = 0;
@@ -85,8 +106,8 @@ public sealed class DesktopLayerUpdateQueueTests
             (Visibility.Visible, true), (Visibility.Hidden, true),
             (Visibility.Collapsed, true), (Visibility.Visible, false)
         };
-        var result = DesktopBoxManager.SnapshotDesktopLayerWindows(windows, w => w.Item1, w => w.Item2);
-        Assert.Equal(windows[0], Assert.Single(result));
+        var result = DesktopLayerCoordinator.SnapshotDesktopLayerWindows(windows, w => w.Item1, w => w.Item2 ? 1 : 0);
+        Assert.Equal((nint)1, Assert.Single(result));
     }
 
     private static void Pump()

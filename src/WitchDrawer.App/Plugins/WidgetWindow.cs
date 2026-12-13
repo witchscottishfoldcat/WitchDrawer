@@ -24,6 +24,7 @@ internal sealed partial class WidgetWindow : Window
     private DispatcherTimer? _displayLayoutTimer;
     private bool _closed;
     private bool _moving;
+    private DesktopAlignment? _alignment;
     private readonly Func<nint, NativePoint?, Rect> _getMonitorWorkArea;
     private readonly Viewbox _scaledView;
     public event Action? CloseRequested;
@@ -49,12 +50,6 @@ internal sealed partial class WidgetWindow : Window
         MinHeight = 92;
         MaxWidth = Math.Min(8192, Math.Max(800, SystemParameters.VirtualScreenWidth));
         MaxHeight = Math.Min(8192, Math.Max(600, SystemParameters.VirtualScreenHeight));
-        if (installed.Width is { } width && installed.Height is { } height && double.IsFinite(width) && double.IsFinite(height))
-        {
-            SizeToContent = SizeToContent.Manual;
-            Width = Math.Clamp(width, MinWidth, MaxWidth);
-            Height = Math.Clamp(height, MinHeight, MaxHeight);
-        }
         WindowStartupLocation = WindowStartupLocation.Manual;
         var area = SystemParameters.WorkArea;
         Left = installed.Left is { } left && left >= SystemParameters.VirtualScreenLeft && left < SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth - 40 ? left : area.Left + 40;
@@ -75,10 +70,11 @@ internal sealed partial class WidgetWindow : Window
         _scaledView = new Viewbox
         {
             Stretch = Stretch.Uniform,
-            StretchDirection = SizeToContent == SizeToContent.Manual ? StretchDirection.Both : StretchDirection.DownOnly,
-            VerticalAlignment = VerticalAlignment.Top, Child = view
+            StretchDirection = StretchDirection.DownOnly,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new Border { Padding = new Thickness(18, 10, 18, 12), Child = view }
         };
-        layout.Children.Add(new Border { Padding = new Thickness(18, 10, 18, 12), Child = _scaledView });
+        layout.Children.Add(_scaledView);
         AddResizeHandles(layout);
         // Canvas chrome contributes no desired size: the plugin determines the entire layout.
         var chrome = new Canvas();
@@ -124,20 +120,26 @@ internal sealed partial class WidgetWindow : Window
                     ? VisualTreeHelper.GetParent(source) : LogicalTreeHelper.GetParent(source);
             }
             if (e.ButtonState != MouseButtonState.Pressed) return;
-            var dragStart = new Point(Left, Top);
-            _moving = true;
-            try
-            {
-                DragMove();
-                CommitUserLayout(dragStart);
-            }
+            try { MoveWidget(DragMove); }
             catch (InvalidOperationException) { }
-            finally { _moving = false; }
             e.Handled = true;
         };
         root.Child = layout;
         Content = root;
         AppThemeManager.ApplyDesktopBoxResources(Resources);
+        if (installed.Width is > 0 and double width && installed.Height is > 0 and double height
+            && double.IsFinite(width) && double.IsFinite(height))
+        {
+            // Older hosts saved independently stretched axes. Keep the visible content scale.
+            var size = FitSize(DefaultSize(), new Size(width, height));
+            SizeToContent = SizeToContent.Manual;
+            _scaledView.StretchDirection = StretchDirection.Both;
+            Width = size.Width;
+            Height = size.Height;
+        }
+        // Apply the saved origin once the HWND has a measured size, then check the
+        // final pixel bounds after WPF has applied DPI and content-size rounding.
+        Loaded += OnFirstLayout;
         DpiChanged += OnDpiChanged;
         AppThemeManager.ThemeChanged += OnThemeChanged;
         AppThemeManager.BoxOpacityChanged += OnBoxOpacityChanged;
@@ -173,10 +175,20 @@ internal sealed partial class WidgetWindow : Window
         RecoverDesktop();
     }
 
-    public void RecoverDesktop()
+    private void RecoverDesktop()
     {
         if (DesktopWindowLayer.IsEnabled) DesktopWindowLayer.Configure(NativeHandle);
-        else { _native?.Configure(); _native?.RefreshDesktopHostForShowDesktop(); }
+        else { _native?.Configure(); _native?.MaintainDesktopOwner(); }
+    }
+
+    // Configure only once. Reapplying styles and sending to the bottom on every
+    // shell reorder can generate a new reorder even when the owner is unchanged.
+    internal void MaintainDesktopOwner() => _native?.MaintainDesktopOwner();
+
+    private void OnFirstLayout(object sender, RoutedEventArgs e)
+    {
+        Loaded -= OnFirstLayout;
+        ClampToMonitorWorkArea();
     }
 
     protected override void OnContentRendered(EventArgs e)
@@ -193,6 +205,34 @@ internal sealed partial class WidgetWindow : Window
         return found && area.Right > area.Left && area.Bottom > area.Top
             ? new Rect(new Point(area.Left, area.Top), new Point(area.Right, area.Bottom))
             : Rect.Empty;
+    }
+
+    internal void AttachAlignment(DesktopAlignment alignment)
+    {
+        _alignment = alignment;
+        alignment.Register(this, GetVisibleBoundsPixels);
+    }
+
+    internal Rect GetVisibleBoundsPixels() =>
+        GetWindowRect(NativeHandle, out var rect) && rect.Right > rect.Left && rect.Bottom > rect.Top
+            ? new Rect(new Point(rect.Left, rect.Top), new Point(rect.Right, rect.Bottom))
+            : Rect.Empty;
+
+    private void MoveToPixels(double x, double y) =>
+        SetWindowPos(NativeHandle, 0, ToNativeCoordinate(x), ToNativeCoordinate(y), 0, 0,
+            SetWindowPosNoSize | SetWindowPosNoZOrder | SetWindowPosNoActivate);
+
+    internal void MoveWidget(Action drag)
+    {
+        var start = new Point(Left, Top);
+        _moving = true;
+        try
+        {
+            if (_alignment is null) drag();
+            else _alignment.DragMove(this, drag, MoveToPixels);
+            if (!_closed && start != new Point(Left, Top)) CommitUserLayout(start);
+        }
+        finally { _moving = false; }
     }
 
     private void CommitUserLayout(Point previousOrigin)
@@ -240,8 +280,7 @@ internal sealed partial class WidgetWindow : Window
         var origin = DesktopBoxManager.CalculateClampedVisibleOrigin(bounds, workArea);
         if (origin.X != window.Left || origin.Y != window.Top)
         {
-            SetWindowPos(handle, 0, ToNativeCoordinate(origin.X), ToNativeCoordinate(origin.Y), 0, 0,
-                SetWindowPosNoSize | SetWindowPosNoZOrder | SetWindowPosNoActivate);
+            MoveToPixels(origin.X, origin.Y);
         }
     }
 

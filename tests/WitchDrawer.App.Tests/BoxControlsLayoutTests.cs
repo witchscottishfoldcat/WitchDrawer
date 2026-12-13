@@ -134,11 +134,11 @@ public sealed class BoxControlsLayoutTests
             var label = FindVisual<TextBlock>(option);
             Assert.NotNull(label);
             Assert.False(content.IsAncestorOf(option)); // A different PopupRoot.
-            Assert.True(MainWindow.IsWithinBoxControl(popup, option));
-            Assert.True(MainWindow.IsWithinBoxControl(popup, label));
-            Assert.True(MainWindow.IsWithinBoxControl(popup, choice));
-            Assert.False(MainWindow.IsWithinBoxControl(popup, target));
-            Assert.False(MainWindow.IsWithinBoxControl(popup, host));
+            Assert.True(WitchDrawer.App.Views.BoxToolbarView.IsWithinBoxControl(popup, option));
+            Assert.True(WitchDrawer.App.Views.BoxToolbarView.IsWithinBoxControl(popup, label));
+            Assert.True(WitchDrawer.App.Views.BoxToolbarView.IsWithinBoxControl(popup, choice));
+            Assert.False(WitchDrawer.App.Views.BoxToolbarView.IsWithinBoxControl(popup, target));
+            Assert.False(WitchDrawer.App.Views.BoxToolbarView.IsWithinBoxControl(popup, host));
         }
         finally
         {
@@ -160,10 +160,10 @@ public sealed class BoxControlsLayoutTests
         layout.Measure(new Size(240, 180));
         layout.Arrange(new Rect(0, 0, 240, 180));
 
-        Assert.False(MainWindow.IsWithinBoxControl(button, todoInline));
-        Assert.True(MainWindow.IsWithinBoxControl(button, buttonInline));
+        Assert.False(WitchDrawer.App.Views.BoxToolbarView.IsWithinBoxControl(button, todoInline));
+        Assert.True(WitchDrawer.App.Views.BoxToolbarView.IsWithinBoxControl(button, buttonInline));
         Assert.Same(todoTab.Content, InputTree.GetParent(todoInline));
-        Assert.False(MainWindow.IsWithinBoxControl(button, new Run("Detached")));
+        Assert.False(WitchDrawer.App.Views.BoxToolbarView.IsWithinBoxControl(button, new Run("Detached")));
         return Task.CompletedTask;
     });
 
@@ -255,9 +255,21 @@ public sealed class BoxControlsLayoutTests
             foreach (var (key, value) in saved) Assert.Equal(value, afterSwitch[key]);
             Assert.DoesNotContain(afterSwitch.Keys, key => key.Contains(model.SelectedBox!.Id.ToString(), StringComparison.OrdinalIgnoreCase));
 
+            var mapping = model.SelectedBox!;
+            var names = (ComboBox)view.FindName("FileNameChoice");
+            Assert.Equal(Visibility.Visible, Assert.IsType<Grid>(names.Parent).Visibility);
+            await Edit("FileNameChoice", true, () => mapping.ToggleFileNameVisibilityCommand.ExecutionTask);
+            Assert.True(mapping.LayoutSettings.IsFileNameVisible);
+            var mappingKey = DesktopBoxViewModel.GetFileNameVisibilitySettingKey(mapping.Id);
+            Assert.Equal(bool.TrueString, await drawer.Settings.GetSettingAsync(mappingKey));
+            await Edit("FileNameChoice", false, () => mapping.ToggleFileNameVisibilityCommand.ExecutionTask);
+            Assert.Equal(bool.FalseString, await drawer.Settings.GetSettingAsync(mappingKey));
+            Assert.True(box.IsFileNameVisible);
+
             async Task Edit(string name, object value, Func<Task?> execution)
             {
-                ((ComboBox)view.FindName(name)).SelectedValue = value;
+                // A user selection preserves the binding when the selected box changes.
+                ((ComboBox)view.FindName(name)).SetCurrentValue(Selector.SelectedValueProperty, value);
                 await Dispatcher.Yield(DispatcherPriority.DataBind);
                 var task = execution();
                 Assert.NotNull(task);

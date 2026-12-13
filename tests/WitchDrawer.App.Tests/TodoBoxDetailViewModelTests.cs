@@ -308,6 +308,97 @@ public sealed class TodoBoxDetailViewModelTests
         Assert.Equal("just created", Assert.Single(main.CompletedTodos).Title);
     }
 
+    [Fact]
+    public Task Archive_FiltersBySourceAndTitleAndPreservesCompletionOnRestore() => RunOnStaAsync(async () =>
+    {
+        using var workspace = await TodoWorkspace.CreateAsync();
+        var service = workspace.TodoService;
+        var first = workspace.TodoBox;
+        var other = await workspace.DrawerService.CreateBoxAsync("生活随记", BoxType.Todo);
+        foreach (var box in new[] { first, other })
+        {
+            foreach (var title in new[] { "Project notes", "整理资料" })
+            {
+                var todo = await service.AddTodoAsync(box.Id, title);
+                await service.SetCompletedAsync(todo.Id, true);
+            }
+            await service.ArchiveCompletedAsync(box.Id);
+        }
+
+        var archive = CreateMainViewModel(workspace).Archive;
+        await archive.LoadAsync();
+        Assert.Equal(4, archive.Rows.Count);
+        Assert.Equal(2, archive.Sources.Count);
+        archive.SourceId = first.Id;
+        archive.Query = "  PROJECT  ";
+        var row = Assert.Single(archive.Rows);
+        Assert.NotNull(row.Heading);
+        Assert.Equal(first.Id, row.Item.Model.BoxId);
+        await archive.DeleteArchivedTodoCommand.ExecuteAsync(row.Item);
+        Assert.Empty(archive.Rows);
+        Assert.True(archive.ArchiveUndo.IsAvailable);
+        await archive.UndoArchivedDeleteCommand.ExecuteAsync(null);
+        Assert.Equal(row.Item.Id, Assert.Single(archive.Rows).Item.Id);
+        await archive.RestoreArchivedTodoCommand.ExecuteAsync(archive.Rows[0].Item);
+        Assert.Empty(archive.Rows);
+        var restored = Assert.Single(await service.GetTodosAsync(first.Id));
+        Assert.Equal(row.Item.Id, restored.Id);
+        Assert.True(restored.IsCompleted);
+        Assert.False(restored.IsArchived);
+        archive.Query = string.Empty;
+        await archive.RestoreArchivedTodoCommand.ExecuteAsync(Assert.Single(archive.Rows).Item);
+        Assert.Null(archive.SourceId);
+        Assert.Equal(2, archive.Rows.Count);
+        Assert.All(archive.Rows, remaining => Assert.Equal(other.Id, remaining.Item.Model.BoxId));
+    });
+
+    [Fact]
+    public Task Archive_LargeListPublishesOnlyCurrentSearch() => RunOnStaAsync(async () =>
+    {
+        using var workspace = await TodoWorkspace.CreateAsync();
+        var now = DateTimeOffset.UtcNow;
+        for (var index = 0; index < 260; index++)
+        {
+            await workspace.Repository.AddTodoAsync(new TodoItem(Guid.NewGuid(), workspace.TodoBox.Id,
+                $"Task {index}", true, index, now, now, now, true, now));
+        }
+        var archive = CreateMainViewModel(workspace).Archive;
+        await archive.LoadAsync();
+        Assert.Equal(260, archive.Rows.Count);
+        var published = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        archive.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(archive.Rows)) published.TrySetResult();
+        };
+        archive.Query = "Task 1";
+        archive.Query = "Task 259";
+        await published.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("Task 259", Assert.Single(archive.Rows).Item.Title);
+    });
+
+    [Fact]
+    public Task Archive_DatesRegroupAfterFiltering() => RunOnStaAsync(async () =>
+    {
+        using var workspace = await TodoWorkspace.CreateAsync();
+        var noon = DateTime.Today.AddHours(12);
+        foreach (var (title, days) in new[] { ("A", 1), ("B", 1), ("B old", 3) })
+        {
+            var time = new DateTimeOffset(noon.AddDays(-days)).ToUniversalTime();
+            await workspace.Repository.AddTodoAsync(new TodoItem(Guid.NewGuid(), workspace.TodoBox.Id, title,
+                true, 0, time, time, time, true, time));
+        }
+        var archive = CreateMainViewModel(workspace).Archive;
+        await archive.LoadAsync();
+        Assert.Equal(3, archive.Rows.Count);
+        Assert.NotNull(archive.Rows[0].Heading);
+        Assert.Null(archive.Rows[1].Heading);
+        Assert.NotNull(archive.Rows[2].Heading);
+        archive.Query = "B";
+        Assert.Equal(2, archive.Rows.Count);
+        Assert.All(archive.Rows, row => Assert.NotNull(row.Heading));
+        Assert.NotEqual(archive.Rows[0].Heading, archive.Rows[1].Heading);
+    });
+
     private static MainViewModel CreateMainViewModel(TodoWorkspace workspace)
     {
         var logger = new RecordingLogger();
