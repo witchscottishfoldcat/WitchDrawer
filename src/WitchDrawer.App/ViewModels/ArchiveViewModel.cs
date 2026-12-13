@@ -7,8 +7,6 @@ using WitchDrawer.Core.Services;
 
 namespace WitchDrawer.App.ViewModels;
 
-public sealed record ArchiveRow(ArchivedTodoItemViewModel Item, string? Heading);
-
 public sealed class ArchiveViewModel : LocalizedObservableObject
 {
     private readonly DrawerService _drawerService;
@@ -22,9 +20,11 @@ public sealed class ArchiveViewModel : LocalizedObservableObject
     private Guid? _sourceId;
     private string _query = string.Empty;
     private IReadOnlyList<ArchivedTodoItemViewModel> _items = [];
-    private IReadOnlyList<ArchiveRow> _rows = [];
+    private ArchivePeriod _period;
 
-    public IReadOnlyList<ArchiveRow> Rows => _rows;
+    public ArchiveResults Results { get; private set; } =
+        ArchiveResults.Build([], null, "", default, DateTime.Today, CancellationToken.None);
+    public IReadOnlyList<ArchiveRow> Rows => Results.Rows;
     public IReadOnlyDictionary<Guid, string> Sources { get; private set; } = new Dictionary<Guid, string>();
     public string SourceLabel => SourceId is Guid id && Sources.TryGetValue(id, out var name)
         ? name : Strings.Get("ArchiveAllSources");
@@ -47,11 +47,68 @@ public sealed class ArchiveViewModel : LocalizedObservableObject
     }
 
     public bool HasArchive => _items.Count > 0;
+    public bool HasFilters => HasDateOrSourceFilter || Query.Length > 0;
+    public bool HasDateOrSourceFilter => _period.Year != 0 || SourceId.HasValue;
+    public string FilterLabel
+    {
+        get
+        {
+            if (_period.Year == 0) return SourceId.HasValue ? SourceLabel : Strings.Get("ArchiveFilters");
+            var date = _period.Day != 0 ? $"{_period.Year:D4}/{_period.Month:D2}/{_period.Day:D2}"
+                : _period.Month != 0 ? $"{_period.Year:D4}/{_period.Month:D2}" : Strings.Format("ArchiveYear", _period.Year);
+            return SourceId.HasValue ? $"{date} · {SourceLabel}" : date;
+        }
+    }
+    public bool CanSelectMonth => _period.Year != 0;
+    public bool CanSelectDay => _period.Month != 0;
+    public IRelayCommand ClearFiltersCommand { get; }
+
+    public ArchiveDateOption? Year
+    {
+        get => Results.Years.FirstOrDefault(option => option.Value == _period.Year);
+        set
+        {
+            if (value is null || value.Value == _period.Year) return;
+            _period = new ArchivePeriod(value.Value);
+            RefreshRows();
+        }
+    }
+
+    public ArchiveDateOption? Month
+    {
+        get => Results.Months.FirstOrDefault(option => option.Value == _period.Month);
+        set
+        {
+            if (!CanSelectMonth || value is null || value.Value == _period.Month) return;
+            _period = new ArchivePeriod(_period.Year, value.Value);
+            RefreshRows();
+        }
+    }
+
+    public ArchiveDateOption? Day
+    {
+        get => Results.Days.FirstOrDefault(option => option.Value == _period.Day);
+        set
+        {
+            if (!CanSelectDay || value is null || value.Value == _period.Day) return;
+            _period = _period with { Day = value.Value };
+            RefreshRows();
+        }
+    }
+
+    private void ClearFilters()
+    {
+        _period = default;
+        _sourceId = null;
+        _query = string.Empty;
+        OnPropertyChanged(nameof(SourceId));
+        OnPropertyChanged(nameof(SourceLabel));
+        OnPropertyChanged(nameof(Query));
+        RefreshRows();
+    }
 
     protected override void OnLanguageChanged() => RefreshRows();
 
-    // The repository orders newest first. Mark the first visible row of each
-    // local day after filtering so a single recycling list can render the history.
     private void RefreshRows() =>
         FireAndForget.Run(RefreshRowsAsync(), _logger, "Failed to filter archived tasks.");
 
@@ -62,45 +119,31 @@ public sealed class ArchiveViewModel : LocalizedObservableObject
         var items = _items;
         var source = SourceId;
         var query = Query.Trim();
+        var period = _period;
         var today = DateTime.Today;
         var token = filter.Token;
         try
         {
-            var rows = items.Count < BackgroundThreshold
-                ? BuildRows()
-                : await Task.Run(BuildRows, token);
+            OnPropertyChanged(nameof(HasFilters));
+            OnPropertyChanged(nameof(HasDateOrSourceFilter));
+            OnPropertyChanged(nameof(FilterLabel));
+            ArchiveResults Build() => ArchiveResults.Build(items, source, query, period, today, token);
+            var results = items.Count < BackgroundThreshold ? Build() : await Task.Run(Build, token);
             if (token.IsCancellationRequested) return;
-            _rows = rows;
+            Results = results;
+            OnPropertyChanged(nameof(Results));
             OnPropertyChanged(nameof(Rows));
+            OnPropertyChanged(nameof(Year));
+            OnPropertyChanged(nameof(Month));
+            OnPropertyChanged(nameof(Day));
+            OnPropertyChanged(nameof(CanSelectMonth));
+            OnPropertyChanged(nameof(CanSelectDay));
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         finally
         {
             if (ReferenceEquals(_filter, filter)) _filter = null;
         }
-
-        List<ArchiveRow> BuildRows()
-        {
-            DateTime? previous = null;
-            var rows = new List<ArchiveRow>();
-            foreach (var item in items)
-            {
-                token.ThrowIfCancellationRequested();
-                if (source is Guid id && item.Model.BoxId != id) continue;
-                if (!item.Title.Contains(query, StringComparison.CurrentCultureIgnoreCase)) continue;
-                var day = item.LocalTime.Date;
-                rows.Add(new ArchiveRow(item, day == previous ? null : DayLabel(day, today)));
-                previous = day;
-            }
-            return rows;
-        }
-    }
-
-    internal static string DayLabel(DateTime day, DateTime today)
-    {
-        if (day == today) return Strings.Get("ArchiveToday");
-        if (day == today.AddDays(-1)) return Strings.Get("ArchiveYesterday");
-        return day.ToString(day.Year == today.Year ? "M" : "D", Strings.Culture);
     }
 
     private async Task SetItemsAsync(int version, Func<IReadOnlyList<ArchivedTodoItemViewModel>> createItems)
@@ -137,6 +180,7 @@ public sealed class ArchiveViewModel : LocalizedObservableObject
         _todoService = todo;
         _logger = logger;
         _operations = operations;
+        ClearFiltersCommand = new RelayCommand(ClearFilters);
         RestoreArchivedTodoCommand = new AsyncRelayCommand<ArchivedTodoItemViewModel?>(RestoreArchivedTodoAsync);
         DeleteArchivedTodoCommand = new AsyncRelayCommand<ArchivedTodoItemViewModel?>(DeleteArchivedTodoAsync);
         UndoArchivedDeleteCommand = new AsyncRelayCommand(UndoArchivedDeleteAsync, () => !operations.IsBusy && ArchiveUndo.IsAvailable);
@@ -202,8 +246,15 @@ public sealed class ArchiveViewModel : LocalizedObservableObject
             if (version != _loadVersion) return;
             var boxNames = boxes.ToDictionary(box => box.Id, box => box.Name);
             var fallback = Strings.Get("TaskBox");
-            await SetItemsAsync(version, () => archivedTodos.Select(todo => new ArchivedTodoItemViewModel(
-                todo, boxNames.GetValueOrDefault(todo.BoxId, fallback))).ToArray());
+            await SetItemsAsync(version, () =>
+            {
+                var items = archivedTodos.Select(todo => new ArchivedTodoItemViewModel(
+                    todo, boxNames.GetValueOrDefault(todo.BoxId, fallback))).ToArray();
+                // SQLite puts null archive dates last. Merge legacy rows by their effective timestamp.
+                return items.Length > 0 && items[^1].Model.ArchivedAt is null
+                    ? items.OrderByDescending(item => item.LocalTime).ToArray()
+                    : items;
+            });
         }
         catch (Exception exception)
         {

@@ -4,45 +4,99 @@
              xmlns:loc="clr-namespace:WitchDrawer.App.Localization"
              UseLayoutRounding="True" SnapsToDevicePixels="True">
     <UserControl.Resources>
-        <Style x:Key="ArchiveContainer" TargetType="ListBoxItem">
-            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="ListBoxItem">
-                        <ContentPresenter />
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/WitchDrawer.App;component/Views/Styles/MainWindow/BoxControlsStyles.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <Style x:Key="ArchiveDateChoice" TargetType="ComboBox" BasedOn="{StaticResource BoxSettingChoiceStyle}">
+                <Setter Property="Background" Value="{DynamicResource PanelBrush}" />
+                <Setter Property="Margin" Value="0,0,8,0" />
+                <Setter Property="FontSize" Value="13" />
+                <Setter Property="TextSearch.TextPath" Value="Label" />
+                <Setter Property="ItemTemplate">
+                    <Setter.Value>
+                        <DataTemplate>
+                            <DockPanel>
+                                <TextBlock x:Name="Count" DockPanel.Dock="Right" Text="{Binding Count}" Margin="6,0,0,0"
+                                           Foreground="{DynamicResource TextMutedBrush}" />
+                                <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                            </DockPanel>
+                            <DataTemplate.Triggers>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter TargetName="Count" Property="Visibility" Value="Collapsed" />
+                                </Trigger>
+                            </DataTemplate.Triggers>
+                        </DataTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <Style x:Key="ArchiveContainer" TargetType="ListBoxItem">
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ListBoxItem">
+                            <ContentPresenter />
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+        </ResourceDictionary>
     </UserControl.Resources>
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
-        <StackPanel Orientation="Horizontal">
-            <TextBlock Text="{loc:Text Archive}" FontSize="24" FontWeight="SemiBold"
-                       Foreground="{DynamicResource TextPrimaryBrush}" />
-            <TextBlock Margin="12,5,0,0" Text="{loc:Text Items4, Value={Binding Rows.Count}}"
-                       VerticalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}" FontSize="14" />
-        </StackPanel>
-
-        <DockPanel Grid.Row="1" Margin="0,18,0,12">
-            <Button DockPanel.Dock="Right" Style="{StaticResource GhostButtonStyle}" Click="OnChooseSource"
-                    Margin="10,0,0,0" Padding="12,0" MinWidth="116" MaxWidth="205"
-                    ToolTip="{loc:Text ArchiveFilterByBox}" AutomationProperties.Name="{loc:Text ArchiveFilterByBox}">
-                <DockPanel>
-                    <TextBlock DockPanel.Dock="Left" Text="&#xE71C;" FontFamily="Segoe Fluent Icons"
-                               VerticalAlignment="Center" Margin="0,0,8,0" FontSize="13" />
-                    <TextBlock DockPanel.Dock="Right" Text="&#xE70D;" FontFamily="Segoe Fluent Icons"
-                               VerticalAlignment="Center" Margin="10,0,0,0" FontSize="10" />
-                    <TextBlock Text="{Binding SourceLabel}" TextTrimming="CharacterEllipsis" FontSize="13" />
-                </DockPanel>
-            </Button>
-            <Grid Height="42">
+        <DockPanel>
+            <TextBlock DockPanel.Dock="Left" Text="{loc:Text Archive}" FontSize="25" FontWeight="SemiBold"
+                       VerticalAlignment="Center" Margin="0,0,24,0" Foreground="{DynamicResource TextPrimaryBrush}" />
+            <ToggleButton x:Name="FiltersToggle" DockPanel.Dock="Right" Margin="10,0,0,0" Cursor="Hand"
+                          AutomationProperties.Name="{loc:Text ArchiveFilters}" ToolTip="{Binding FilterLabel}"
+                          Visibility="{Binding HasArchive, Converter={StaticResource BooleanToVisibilityConverter}}">
+                <ToggleButton.Template>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="FilterChip" Background="{DynamicResource PanelAltBrush}" CornerRadius="9"
+                                BorderThickness="1" BorderBrush="Transparent" Padding="12,0" Height="36">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock FontFamily="Segoe Fluent Icons" Text="&#xE71C;" FontSize="13"
+                                           VerticalAlignment="Center" Margin="0,0,8,0" />
+                                <TextBlock Text="{Binding FilterLabel}" MaxWidth="144" TextTrimming="CharacterEllipsis" FontSize="13" />
+                                <TextBlock x:Name="Arrow" FontFamily="Segoe Fluent Icons" Text="&#xE70D;" FontSize="9"
+                                           VerticalAlignment="Center" Margin="9,0,0,0" />
+                            </StackPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <DataTrigger Binding="{Binding HasDateOrSourceFilter}" Value="True">
+                                <Setter TargetName="FilterChip" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                            </DataTrigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Arrow" Property="Text" Value="&#xE70E;" />
+                                <Setter TargetName="FilterChip" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="FilterChip" Property="Background" Value="{DynamicResource HoverBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="FilterChip" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </ToggleButton.Template>
+                <ToggleButton.Style>
+                    <Style TargetType="ToggleButton">
+                        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                    </Style>
+                </ToggleButton.Style>
+            </ToggleButton>
+            <Grid Height="36" Width="224" HorizontalAlignment="Right"
+                  Visibility="{Binding HasArchive, Converter={StaticResource BooleanToVisibilityConverter}}">
                 <TextBox x:Name="ArchiveSearch" Text="{Binding Query, UpdateSourceTrigger=PropertyChanged, Delay=150}"
                          Padding="0" FontSize="14" AutomationProperties.Name="{loc:Text ArchiveFind}">
                     <TextBox.Template>
@@ -75,71 +129,115 @@
             </Grid>
         </DockPanel>
 
-        <ListBox Grid.Row="2" ItemsSource="{Binding Rows}" Style="{StaticResource SmoothListBoxStyle}" Margin="0,0,-12,0"
+        <DockPanel Grid.Row="1" Margin="0,5,0,0" MinHeight="28"
+                   Visibility="{Binding HasArchive, Converter={StaticResource BooleanToVisibilityConverter}}">
+            <Button DockPanel.Dock="Right" Content="{loc:Text ArchiveClearFilters}" Command="{Binding ClearFiltersCommand}"
+                    Style="{StaticResource GhostButtonStyle}" Foreground="{DynamicResource AccentBrush}"
+                    Visibility="{Binding HasFilters, Converter={StaticResource BooleanToVisibilityConverter}}" FontSize="13" />
+            <TextBlock Text="{Binding Results.Summary}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Results.Summary}"
+                       Foreground="{DynamicResource TextMutedBrush}" FontSize="13" VerticalAlignment="Center" />
+        </DockPanel>
+        <Grid Grid.Row="2" Margin="0,10,0,4">
+            <Grid.Style>
+                <Style TargetType="Grid">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                    <Style.Triggers>
+                        <MultiDataTrigger>
+                            <MultiDataTrigger.Conditions>
+                                <Condition Binding="{Binding IsChecked, ElementName=FiltersToggle}" Value="True" />
+                                <Condition Binding="{Binding HasArchive}" Value="True" />
+                            </MultiDataTrigger.Conditions>
+                            <Setter Property="Visibility" Value="Visible" />
+                        </MultiDataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Grid.Style>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <ComboBox x:Name="YearFilter" Style="{StaticResource ArchiveDateChoice}" ItemsSource="{Binding Results.Years}"
+                      SelectedItem="{Binding Year, Mode=OneWay}" SelectionChanged="OnDateChanged"
+                      AutomationProperties.Name="{loc:Text ArchiveFilterYear}" />
+            <ComboBox x:Name="MonthFilter" Grid.Column="1" Style="{StaticResource ArchiveDateChoice}"
+                      ItemsSource="{Binding Results.Months}" SelectedItem="{Binding Month, Mode=OneWay}"
+                      SelectionChanged="OnDateChanged" IsEnabled="{Binding CanSelectMonth}"
+                      AutomationProperties.Name="{loc:Text ArchiveFilterMonth}" />
+            <ComboBox x:Name="DayFilter" Grid.Column="2" Style="{StaticResource ArchiveDateChoice}"
+                      ItemsSource="{Binding Results.Days}" SelectedItem="{Binding Day, Mode=OneWay}"
+                      SelectionChanged="OnDateChanged" IsEnabled="{Binding CanSelectDay}"
+                      AutomationProperties.Name="{loc:Text ArchiveFilterDay}" />
+            <Button Grid.Column="3" Click="OnChooseSource" Height="32" Padding="10,0"
+                    HorizontalContentAlignment="Stretch" ToolTip="{Binding SourceLabel}"
+                    AutomationProperties.Name="{loc:Text ArchiveFilterByBox}">
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Right" Text="&#xE70D;" FontFamily="Segoe Fluent Icons"
+                               VerticalAlignment="Center" Margin="8,0,0,0" FontSize="9" />
+                    <TextBlock Text="{Binding SourceLabel}" TextTrimming="CharacterEllipsis" FontSize="13" />
+                </DockPanel>
+            </Button>
+        </Grid>
+
+        <ListBox Grid.Row="3" ItemsSource="{Binding Rows}" Style="{StaticResource SmoothListBoxStyle}" Margin="0,0,-12,0"
                  ItemContainerStyle="{StaticResource ArchiveContainer}"
                  ScrollViewer.CanContentScroll="True" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                  VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
                  VirtualizingPanel.ScrollUnit="Pixel">
             <ListBox.ItemTemplate>
                 <DataTemplate>
-                    <StackPanel Margin="0,0,6,0">
-                        <TextBlock Text="{Binding Heading}" FontSize="13" FontWeight="SemiBold"
-                                   Foreground="{DynamicResource TextMutedBrush}" Margin="4,11,0,5">
-                            <TextBlock.Style>
-                                <Style TargetType="TextBlock">
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding Heading}" Value="{x:Null}">
-                                            <Setter Property="Visibility" Value="Collapsed" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </TextBlock.Style>
-                        </TextBlock>
-                        <Border x:Name="Surface" Padding="9,8,4,8" Background="Transparent" CornerRadius="9">
+                    <StackPanel>
+                        <DockPanel Margin="0,20,0,8"
+                                   Visibility="{Binding Heading, Converter={StaticResource NonEmptyToVisibilityConverter}}">
+                            <TextBlock DockPanel.Dock="Left" Text="{Binding Heading}" FontSize="14" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextPrimaryBrush}" />
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding DayCountLabel}" FontSize="12"
+                                       Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                            <Border Height="1" Margin="14,0" Background="{DynamicResource BorderBrushSoft}" Opacity="0.65" />
+                        </DockPanel>
+                        <Border x:Name="Surface" Padding="10,7,4,7" Background="Transparent" CornerRadius="9">
                             <Grid>
                                 <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="70" />
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="32" />
                                 </Grid.ColumnDefinitions>
-                                <Border Width="26" Height="26" CornerRadius="13" Margin="0,0,13,0"
-                                        Background="{DynamicResource PositiveSoftBrush}" VerticalAlignment="Center">
-                                    <Path Data="M1,5 L5,9 L13,1" Stroke="{DynamicResource PositiveBrush}"
-                                          StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                                          StrokeLineJoin="Round" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                </Border>
-                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                    <TextBlock Text="{Binding Item.Title}" ToolTip="{Binding Item.Title}" FontSize="14"
-                                               TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                    <TextBlock Text="{Binding Item.BoxName}" Margin="0,3,0,0" FontSize="12"
-                                               TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextMutedBrush}" />
-                                </StackPanel>
-                                <TextBlock Grid.Column="2" Text="{Binding Item.ShortTime}" ToolTip="{Binding Item.ArchivedTimeLabel}"
-                                           Margin="12,0,18,0" Foreground="{DynamicResource TextMutedBrush}" FontSize="12" VerticalAlignment="Center" />
-                                <Button Grid.Column="3" Content="{loc:Text Restore}" Style="{StaticResource GhostButtonStyle}"
+                                <TextBlock Text="{Binding Item.ShortTime}" ToolTip="{Binding Item.ArchivedTimeLabel}"
+                                           Foreground="{DynamicResource TextMutedBrush}" FontSize="13" VerticalAlignment="Center" />
+                                <Ellipse Width="6" Height="6" Margin="0,0,16,0" HorizontalAlignment="Right"
+                                         Fill="{DynamicResource AccentBrush}" Opacity="0.6" />
+                                <TextBlock Grid.Column="1" Text="{Binding Item.Title}" ToolTip="{Binding Item.Title}" FontSize="15"
+                                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                                <TextBlock Grid.Column="2" Text="{Binding Item.BoxName}" ToolTip="{Binding Item.BoxName}"
+                                           MaxWidth="120" Margin="16,0,8,0" FontSize="13" VerticalAlignment="Center"
+                                           TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextMutedBrush}" />
+                                <Button x:Name="RestoreAction" Grid.Column="3" Content="{loc:Text Restore}" Style="{StaticResource GhostButtonStyle}"
                                         Command="{Binding DataContext.RestoreArchivedTodoCommand, RelativeSource={RelativeSource AncestorType=ListBox}}"
-                                        CommandParameter="{Binding Item}" Foreground="{DynamicResource AccentBrush}" Padding="12,6" />
+                                        CommandParameter="{Binding Item}" Foreground="{DynamicResource AccentBrush}" Padding="10,4" Visibility="Hidden" />
                                 <Button Grid.Column="4" Content="&#xE712;" FontFamily="Segoe Fluent Icons" Width="32" Height="32"
                                         Style="{StaticResource GhostButtonStyle}" Padding="0" Foreground="{DynamicResource TextMutedBrush}"
                                         ToolTip="{loc:Text ArchiveMore}" AutomationProperties.Name="{loc:Text ArchiveMore}" Click="OnArchiveActions" />
                             </Grid>
                         </Border>
-                        <Border Height="1" Margin="48,0,0,0" Background="{DynamicResource BorderBrushSoft}" Opacity="0.5" />
                     </StackPanel>
                     <DataTemplate.Triggers>
                         <Trigger SourceName="Surface" Property="IsMouseOver" Value="True">
                             <Setter TargetName="Surface" Property="Background" Value="{DynamicResource HoverBrush}" />
+                            <Setter TargetName="RestoreAction" Property="Visibility" Value="Visible" />
                         </Trigger>
                         <DataTrigger Binding="{Binding IsKeyboardFocusWithin, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
                             <Setter TargetName="Surface" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                            <Setter TargetName="RestoreAction" Property="Visibility" Value="Visible" />
                         </DataTrigger>
                     </DataTemplate.Triggers>
                 </DataTemplate>
             </ListBox.ItemTemplate>
         </ListBox>
-        <StackPanel Grid.Row="2" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,32"
+        <StackPanel Grid.Row="3" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,12"
                     Visibility="{Binding Rows.Count, Converter={StaticResource ZeroToVisibilityConverter}}">
             <Border Width="60" Height="60" Background="{DynamicResource AccentSoftBrush}" CornerRadius="19" HorizontalAlignment="Center">
                 <TextBlock Text="&#xE7B8;" FontFamily="Segoe Fluent Icons" FontSize="26"
@@ -171,7 +269,7 @@
                 </TextBlock.Style>
             </TextBlock>
         </StackPanel>
-        <Border Grid.Row="3" Margin="0,10,0,0" Background="{DynamicResource AccentSoftBrush}" Padding="12,6" CornerRadius="9"
+        <Border Grid.Row="4" Margin="0,10,0,0" Background="{DynamicResource AccentSoftBrush}" Padding="12,6" CornerRadius="9"
                 Visibility="{Binding ArchiveUndo.IsAvailable, Converter={StaticResource BooleanToVisibilityConverter}}">
             <DockPanel>
                 <Button DockPanel.Dock="Right" Content="{loc:Text UndoDeletion}" Command="{Binding UndoArchivedDeleteCommand}"

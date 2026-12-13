@@ -1805,7 +1805,7 @@
     <value>没有匹配的事项</value>
   </data>
   <data name="ArchiveTryAgain" xml:space="preserve">
-    <value>换个关键词，或选择全部盒子</value>
+    <value>试试其他关键词、日期或来源盒子，或清空筛选</value>
   </data>
   <data name="ArchiveMore" xml:space="preserve">
     <value>更多操作</value>
@@ -1818,5 +1818,44 @@
   </data>
   <data name="ArchiveEmptyHint" xml:space="preserve">
     <value>完成待办后，选择“归档已完成”即可在这里查看</value>
+  </data>
+  <data name="ArchiveFullDate" xml:space="preserve">
+    <value>{0:yyyy年M月d日 dddd}</value>
+  </data>
+  <data name="ArchiveOneItem" xml:space="preserve">
+    <value>1 项</value>
+  </data>
+  <data name="ArchiveAllYears" xml:space="preserve">
+    <value>全部年份</value>
+  </data>
+  <data name="ArchiveAllMonths" xml:space="preserve">
+    <value>全部月份</value>
+  </data>
+  <data name="ArchiveAllDays" xml:space="preserve">
+    <value>全部日期</value>
+  </data>
+  <data name="ArchiveYear" xml:space="preserve">
+    <value>{0}年</value>
+  </data>
+  <data name="ArchiveDay" xml:space="preserve">
+    <value>{0}日</value>
+  </data>
+  <data name="ArchiveFilterYear" xml:space="preserve">
+    <value>按归档年份筛选</value>
+  </data>
+  <data name="ArchiveFilterMonth" xml:space="preserve">
+    <value>按归档月份筛选</value>
+  </data>
+  <data name="ArchiveFilterDay" xml:space="preserve">
+    <value>按归档日期筛选</value>
+  </data>
+  <data name="ArchiveClearFilters" xml:space="preserve">
+    <value>清空筛选</value>
+  </data>
+  <data name="ArchiveFilters" xml:space="preserve">
+    <value>筛选</value>
+  </data>
+  <data name="ArchiveSummary" xml:space="preserve">
+    <value>共 {0} 项　·　{1} 天有归档　·　来自 {2} 个盒子　·　单日最多 {3} 项</value>
   </data>
 </root>

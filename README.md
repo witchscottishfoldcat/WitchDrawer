@@ -5,13 +5,13 @@
 <h1 align="center">WitchDrawer</h1>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.5.3-blue" alt="版本 1.5.3" />
+  <img src="https://img.shields.io/badge/version-1.5.4-blue" alt="版本 1.5.4" />
   <img src="https://img.shields.io/badge/platform-Windows%20x64-blue" alt="Windows x64" />
   <img src="https://img.shields.io/badge/.NET-10.0-purple" alt=".NET 10" />
 </p>
 
 <p align="center">
-  简体中文 · <a href="README.en.md">English</a> · <a href="https://github.com/witchscottishfoldcat/WitchDrawer/releases/latest">下载</a> · <a href="docs/releases/v1.5.3.md">更新记录</a>
+  简体中文 · <a href="README.en.md">English</a> · <a href="https://github.com/witchscottishfoldcat/WitchDrawer/releases/latest">下载</a> · <a href="docs/releases/v1.5.4.md">更新记录</a>
 </p>
 
 WitchDrawer 是基于原生 WPF 的轻量级 Windows 桌面文件收纳工具。把常用文件放进桌面收纳盒，通过拖放和快捷搜索整理、打开文件。
@@ -69,6 +69,8 @@ WitchDrawer 是基于原生 WPF 的轻量级 Windows 桌面文件收纳工具。
 
 待办单项删除可在 **10 秒内**撤销，仅在应用运行期间有效；删除整个待办盒会同时删除归档历史，无法撤销。完成率统计当前盒内全部未归档事项，不按日期筛选。
 
+在控制中心打开 **归档**，点击 **筛选**，可按年、月、日或来源盒子查找事项，也可同时搜索标题。收起筛选栏会保留条件，点击 **清空筛选** 可返回全部记录。列表上方显示当前结果的总项数、有归档的天数、来源盒子数和单日最多归档项数。日期按本地归档时间划分，缺少归档时间的旧记录使用最后更新时间。
+
 ### 常用快捷键
 
 以下文件快捷键在桌面文件盒中使用；复制、重命名和复制路径需要先选中文件项。
@@ -124,7 +126,7 @@ dotnet test WitchDrawer.sln
 ```powershell
 dotnet build WitchDrawer.sln --configuration Release
 dotnet test WitchDrawer.sln --configuration Release
-.\tools\Publish-WitchDrawer.ps1 -Version 1.5.3
+.\tools\Publish-WitchDrawer.ps1 -Version 1.5.4
 ```
 
 脚本在 `publish/` 生成 Windows x64 自包含安装包、完整便携 ZIP 及各自的 SHA-256 文件；缺少 Inno Setup 编译器时会报错。发布前验证 ZIP 完整解压后可启动、校验文件与 `Get-FileHash` 一致，并上传全部四个文件。

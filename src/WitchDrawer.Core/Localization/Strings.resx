@@ -1804,7 +1804,7 @@ This plugin runs with WitchDrawer's process permissions. These declarations do n
     <value>No matching tasks</value>
   </data>
   <data name="ArchiveTryAgain" xml:space="preserve">
-    <value>Try a different keyword or select all boxes</value>
+    <value>Try another keyword, date or box, or clear the filters</value>
   </data>
   <data name="ArchiveMore" xml:space="preserve">
     <value>More actions</value>
@@ -1817,5 +1817,44 @@ This plugin runs with WitchDrawer's process permissions. These declarations do n
   </data>
   <data name="ArchiveEmptyHint" xml:space="preserve">
     <value>Choose “Archive completed” in a task box to see those tasks here</value>
+  </data>
+  <data name="ArchiveFullDate" xml:space="preserve">
+    <value>{0:D}</value>
+  </data>
+  <data name="ArchiveOneItem" xml:space="preserve">
+    <value>1 item</value>
+  </data>
+  <data name="ArchiveAllYears" xml:space="preserve">
+    <value>All years</value>
+  </data>
+  <data name="ArchiveAllMonths" xml:space="preserve">
+    <value>All months</value>
+  </data>
+  <data name="ArchiveAllDays" xml:space="preserve">
+    <value>All days</value>
+  </data>
+  <data name="ArchiveYear" xml:space="preserve">
+    <value>{0}</value>
+  </data>
+  <data name="ArchiveDay" xml:space="preserve">
+    <value>Day {0}</value>
+  </data>
+  <data name="ArchiveFilterYear" xml:space="preserve">
+    <value>Archive year</value>
+  </data>
+  <data name="ArchiveFilterMonth" xml:space="preserve">
+    <value>Archive month</value>
+  </data>
+  <data name="ArchiveFilterDay" xml:space="preserve">
+    <value>Archive day</value>
+  </data>
+  <data name="ArchiveClearFilters" xml:space="preserve">
+    <value>Clear filters</value>
+  </data>
+  <data name="ArchiveFilters" xml:space="preserve">
+    <value>Filters</value>
+  </data>
+  <data name="ArchiveSummary" xml:space="preserve">
+    <value>Tasks {0}   ·   Days with archives {1}   ·   Boxes {2}   ·   Daily high {3}</value>
   </data>
 </root>
