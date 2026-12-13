@@ -10,14 +10,14 @@ public sealed partial class DesktopBoxManager
     /// <summary>
     /// 盒子带 WS_EX_NOACTIVATE：点击盒子不激活任何窗口，随后点击桌面时
     /// Window/Application.Deactivated 都不会触发，选中框（蓝框）会一直残留。
-    /// 全局鼠标钩子在每次按键时命中测试光标下的窗口：命中点不在某个盒子的
+    /// 界面线程收到按键通知后，按点击时的坐标查找窗口。命中点不在某个盒子的
     /// 窗口上，就清掉那个盒子的选中态。命中本盒子时保留——本盒子自己的鼠标
     /// 处理（点空白清空/点项目改选）会接着处理这次点击。
     /// </summary>
     internal static bool ShouldClearSelectionOnOutsideClick(nint clickedHandle, nint boxHandle) =>
         clickedHandle != boxHandle;
 
-    private void OnGlobalMouseButtonDown(int screenX, int screenY)
+    private void OnGlobalMouseButtonPressed(int screenX, int screenY, uint timestamp, GlobalMouseButton button)
     {
         if (_closing)
         {
@@ -31,18 +31,6 @@ public sealed partial class DesktopBoxManager
             {
                 window.ClearSelectionFromOutside();
             }
-        }
-    }
-
-    private void OnGlobalMouseButtonPressed(
-        int screenX,
-        int screenY,
-        uint timestamp,
-        GlobalMouseButton button)
-    {
-        if (_closing)
-        {
-            return;
         }
 
         _desktopMouseButtonEvents.Writer.TryWrite(new DesktopMouseButtonEvent(

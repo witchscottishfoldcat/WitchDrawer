@@ -35,7 +35,7 @@ public sealed partial class DesktopBoxManager : IBoxContentRefreshTarget
     private readonly BoxPositionLockStateStore _boxPositionLockStateStore;
     private readonly Dictionary<Guid, DesktopBoxWindow> _windows = [];
     private readonly ForegroundWindowMonitor? _foregroundWindowMonitor;
-    private readonly GlobalMouseButtonMonitor _mouseButtonMonitor;
+    private readonly DesktopMouseButtonListener _mouseButtonListener;
     private readonly DesktopDoubleClickDetector _desktopDoubleClickDetector = new();
     private readonly Channel<DesktopMouseButtonEvent> _desktopMouseButtonEvents =
         Channel.CreateUnbounded<DesktopMouseButtonEvent>(new UnboundedChannelOptions
@@ -92,15 +92,9 @@ public sealed partial class DesktopBoxManager : IBoxContentRefreshTarget
 
         // 盒子带 WS_EX_NOACTIVATE，点击不激活窗口，桌面点击不会产生 Deactivated
         // 事件，选中框无法自动清除。全局鼠标钩子补上"外部点击"信号。
-        _mouseButtonMonitor = new GlobalMouseButtonMonitor();
-        _mouseButtonMonitor.MouseButtonDown += OnGlobalMouseButtonDown;
-        _mouseButtonMonitor.MouseButtonPressed += OnGlobalMouseButtonPressed;
+        _mouseButtonListener = new DesktopMouseButtonListener(Dispatcher.CurrentDispatcher, OnGlobalMouseButtonPressed, logger);
         // One background consumer preserves click order without blocking the WPF dispatcher.
         _desktopMouseButtonProcessor = Task.Run(ProcessDesktopMouseButtonEventsAsync);
-        if (!_mouseButtonMonitor.IsActive)
-        {
-            _logger.Info("Global mouse monitoring is unavailable; outside clicks will not clear box selection.");
-        }
 
         WeakReferenceMessenger.Default.Register<DesktopBoxManager, BoxLayoutPresetChangedMessage>(
             this,
@@ -562,9 +556,7 @@ public sealed partial class DesktopBoxManager : IBoxContentRefreshTarget
             _foregroundWindowMonitor.ForegroundWindowChanged -= OnForegroundWindowChanged;
             _foregroundWindowMonitor.Dispose();
         }
-        _mouseButtonMonitor.MouseButtonDown -= OnGlobalMouseButtonDown;
-        _mouseButtonMonitor.MouseButtonPressed -= OnGlobalMouseButtonPressed;
-        _mouseButtonMonitor.Dispose();
+        await _mouseButtonListener.DisposeAsync();
         _desktopMouseButtonEvents.Writer.TryComplete();
         await _desktopMouseButtonProcessor;
 
