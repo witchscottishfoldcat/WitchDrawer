@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Media;
 using System.Windows.Threading;
 using WitchDrawer.App.Infrastructure;
 using WitchDrawer.Native.Windows;
@@ -85,36 +86,31 @@ public partial class DesktopBoxWindow
     }
 
     /// <summary>
-    /// 断开弹窗 HWND 的属主关系：之后对弹窗的置顶/沉底不再沿属主链
-    /// （盒子→桌面壳→所有盒子）传播。在 Opened 时同步执行，消除窗口期。
+    /// WPF 默认创建置顶的 Popup。先断开桌面属主链，再立即取消置顶，
+    /// 让随后打开的非激活右键菜单可以显示在抽屉上方。
     /// </summary>
-    private void DetachDrawerPopupOwner()
+    internal static void PrepareDrawerPopupWindow(Visual root)
     {
-        if (PresentationSource.FromVisual(DrawerSecondaryPopupRoot) is HwndSource popupSource
+        if (PresentationSource.FromVisual(root) is HwndSource popupSource
             && popupSource.Handle != nint.Zero)
         {
             SetWindowLongPtr(popupSource.Handle, WindowOwnerIndex, 0);
-        }
-    }
-
-    /// <summary>
-    /// 弹窗按"菜单"语义激活：置顶并获取前台。弹窗已断开属主（Opened 时），激活只影响
-    /// 弹窗自身——盒子不动。激活后 WPF 原生的 StaysOpen=False 完整生效：
-    /// 点击桌面/其他程序/其他盒子都会自动收起，无需额外兜底。
-    /// </summary>
-    private void BringDrawerPopupToFront()
-    {
-        if (PresentationSource.FromVisual(DrawerSecondaryPopupRoot) is HwndSource popupSource
-            && popupSource.Handle != nint.Zero)
-        {
             SetWindowPos(
                 popupSource.Handle,
-                WindowPositionTopmost,
+                WindowPositionNotTopmost,
                 0,
                 0,
                 0,
                 0,
                 SetWindowPosNoMove | SetWindowPosNoSize | SetWindowPosNoActivate);
+        }
+    }
+
+    private void BringDrawerPopupToFront()
+    {
+        if (PresentationSource.FromVisual(DrawerSecondaryPopupRoot) is HwndSource popupSource
+            && popupSource.Handle != nint.Zero)
+        {
             SetForegroundWindow(popupSource.Handle);
         }
     }

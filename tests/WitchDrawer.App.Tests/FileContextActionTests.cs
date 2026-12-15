@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Threading;
 using WitchDrawer.App.Features.ItemContextMenu;
@@ -138,6 +139,34 @@ public sealed class FileContextActionTests
         inspection.SetResult((true, false));
         await request;
         Assert.False(menu.IsMenuActive);
+    });
+
+    [Fact]
+    public Task DrawerDismissal_ClosesPopupAndCancelsSlowMenuWithoutClosingDragPopup() => Sta(async () =>
+    {
+        using var w = await Workspace.CreateAsync(BoxType.Drawer);
+        await w.Drawer.ImportPathAsync(w.Box.Id, w.Source);
+        await w.Host.LoadAsync();
+        var inspection = new TaskCompletionSource<(bool, bool)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var menu = new DrawerItemContextMenuCoordinator(w.Host, new FakeClipboard(),
+            inspect: _ => inspection.Task, cursor: () => (12, 34));
+        var popup = new Popup { Child = new Border(), StaysOpen = true, IsOpen = true };
+        try
+        {
+            // Dragging also sets StaysOpen, but has no pending or visible menu.
+            DesktopBoxWindow.DismissDrawerMenu(popup, menu);
+            Assert.True(popup.IsOpen);
+
+            var request = menu.ShowAsync(Assert.Single(w.Host.Items));
+            Assert.True(menu.IsMenuActive);
+            DesktopBoxWindow.DismissDrawerMenu(popup, menu);
+            Assert.False(popup.IsOpen);
+            Assert.False(menu.IsMenuActive);
+            inspection.SetResult((true, false));
+            await request;
+            Assert.False(menu.IsMenuActive);
+        }
+        finally { popup.IsOpen = false; }
     });
 
     [Fact]

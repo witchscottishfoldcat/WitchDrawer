@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using WitchDrawer.App.Features.DesktopItems;
 using WitchDrawer.App.Features.ItemContextMenu;
@@ -67,6 +68,7 @@ public partial class DesktopBoxWindow
 
     private void OnApplicationDeactivated(object? sender, EventArgs e)
     {
+        DismissDrawerMenu(DrawerSecondaryPopup, _itemContextMenu);
         ClearItemSelection();
         ResetDragVisualState();
     }
@@ -78,8 +80,20 @@ public partial class DesktopBoxWindow
     /// </summary>
     internal void ClearSelectionFromOutside()
     {
+        DismissDrawerMenu(DrawerSecondaryPopup, _itemContextMenu);
         _itemContextMenu.CancelPendingMenu();
         ClearItemSelection();
+    }
+
+    internal static void DismissDrawerMenu(Popup popup, DrawerItemContextMenuCoordinator menu)
+    {
+        // StaysOpen releases capture for the detached menu, so WPF cannot
+        // dismiss the drawer on an outside click or application switch.
+        if (popup.IsOpen && menu.IsMenuActive)
+        {
+            menu.CloseActiveMenu();
+            popup.IsOpen = false;
+        }
     }
 
     private void ClearItemSelection()

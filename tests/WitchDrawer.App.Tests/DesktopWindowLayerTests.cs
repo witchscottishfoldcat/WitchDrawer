@@ -1,6 +1,9 @@
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Interop;
+using WitchDrawer.App.Views;
 using WitchDrawer.Native.Windows;
 
 namespace WitchDrawer.App.Tests;
@@ -8,6 +11,35 @@ namespace WitchDrawer.App.Tests;
 [Collection("Desktop window ordering")]
 public sealed class DesktopWindowLayerTests
 {
+    [Fact]
+    public void DrawerPopup_StaysBelowDetachedMenuWithoutMakingEitherTopmost() =>
+        DesktopLayerUpdateQueueTests.RunSta(() =>
+        {
+            var root = new Border { Width = 10, Height = 10 };
+            var popup = new Popup { Child = root, AllowsTransparency = true };
+            var menu = CreateWindow();
+            try
+            {
+                popup.IsOpen = true;
+                var drawer = ((HwndSource)PresentationSource.FromVisual(root)).Handle;
+                DesktopBoxWindow.PrepareDrawerPopupWindow(root);
+                menu.Show();
+                var handle = new WindowInteropHelper(menu).Handle;
+                TransientMenuWindow.PositionWithoutActivation(handle, 0, 0, 10, 10);
+
+                Assert.Equal(nint.Zero, GetWindow(drawer, 4));
+                Assert.Equal(0L, GetWindowLongPtrW(drawer, -20).ToInt64() & 8);
+                Assert.Equal(0L, GetWindowLongPtrW(handle, -20).ToInt64() & 8);
+                Assert.True(IsAbove(handle, drawer));
+                Assert.False(menu.IsActive);
+            }
+            finally
+            {
+                menu.Close();
+                popup.IsOpen = false;
+            }
+        });
+
     [Theory]
     [InlineData(0u, true)]
     [InlineData(3u, true)]

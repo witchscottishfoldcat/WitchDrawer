@@ -9,6 +9,7 @@ namespace WitchDrawer.Native.Windows;
 public static class User32Interop
 {
     public static readonly nint WindowPositionTopmost = -1;
+    public static readonly nint WindowPositionNotTopmost = -2;
     public const int WindowOwnerIndex = -8;
     public const uint SetWindowPosNoSize = 0x0001;
     public const uint SetWindowPosNoMove = 0x0002;

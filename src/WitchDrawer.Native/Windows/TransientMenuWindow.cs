@@ -26,7 +26,6 @@ public static class TransientMenuWindow
     private const int VirtualKeyRightWindows = 0x5C;
     private const uint ExtendedStyleToolWindow = 0x00000080;
     private const uint ExtendedStyleNoActivate = 0x08000000;
-    private static readonly nint WindowPositionNotTopMost = -2;
 
     public static void ConfigureNoActivate(nint handle)
     {
@@ -72,7 +71,7 @@ public static class TransientMenuWindow
         // chain used by the main window, desktop boxes, Explorer, and Win+D.
         SetWindowPos(
             handle,
-            WindowPositionNotTopMost,
+            WindowPositionNotTopmost,
             position.X,
             position.Y,
             0,

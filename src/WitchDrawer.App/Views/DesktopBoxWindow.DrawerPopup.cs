@@ -76,13 +76,13 @@ public partial class DesktopBoxWindow
     {
         // 弹窗 HWND 属主是盒子窗口，盒子窗口属主是桌面壳。弹窗打开时 Windows 会把
         // 整条属主链提前。第一时间断开弹窗属主，再把所有盒子压回桌面层。
-        DetachDrawerPopupOwner();
+        PrepareDrawerPopupWindow(DrawerSecondaryPopupRoot);
         QueueSendToBottomAll();
-        // 沉底在 ApplicationIdle 还会补一次，而压主窗口沉底会把它的属子弹窗一起拖下去；
-        // 置顶必须排在所有沉底调用之后，所以用 SystemIdle 优先级。
+        // 在 ApplicationIdle 的沉底操作之后激活。快速右键已打开菜单时，
+        // 不要让延迟激活的抽屉再次盖住菜单。
         Dispatcher.BeginInvoke(DispatcherPriority.SystemIdle, () =>
         {
-            if (DrawerSecondaryPopup.IsOpen)
+            if (DrawerSecondaryPopup.IsOpen && _secondaryMenuRequests == 0)
             {
                 BringDrawerPopupToFront();
             }
