@@ -60,10 +60,15 @@ internal sealed class ItemRepository(Func<SqliteConnection> createConnection)
         using var command = connection.CreateCommand();
         // Scan Items in physical order once. Seeking through IX_Items_BoxId
         // for every box re-reads pages when imports are interleaved.
+        // Group the unique dictionary entries to prevent flattening and scanning
+        // json_each for every item. SQLite before 3.35 cannot parse AS MATERIALIZED.
         // Only skip exact, direct children. Nested paths and alternate spellings
         // still pass through the normal path comparison and existence checks.
         command.CommandText = """
-            WITH roots AS MATERIALIZED (SELECT key, value, length(value) AS len FROM json_each($roots))
+            WITH roots AS (
+                SELECT key, value, length(value) AS len FROM json_each($roots)
+                GROUP BY key, value
+            )
             SELECT i.Id, i.BoxId, i.StoredPath
             FROM Items AS i CROSS JOIN roots AS r ON i.BoxId = r.key
             WHERE i.StoredPath IS NOT NULL AND (

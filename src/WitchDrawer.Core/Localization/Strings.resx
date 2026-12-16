@@ -918,6 +918,12 @@ Saved to: {1}</value>
   <data name="TaskTextCannotExceedCharacters" xml:space="preserve">
     <value>Task text cannot exceed {0} characters.</value>
   </data>
+  <data name="SqliteVersionTooOld" xml:space="preserve">
+    <value>Windows provides SQLite {0}. WitchDrawer needs SQLite 3.24.0 or later to save settings. Update Windows and try again. Keep your existing database.</value>
+  </data>
+  <data name="SqliteJsonUnavailable" xml:space="preserve">
+    <value>The SQLite {0} library provided by Windows lacks the JSON support needed to load boxes and recover files. Update Windows and try again. Keep your existing database.</value>
+  </data>
   <data name="InvalidDatabasePath" xml:space="preserve">
     <value>Invalid database path: </value>
   </data>

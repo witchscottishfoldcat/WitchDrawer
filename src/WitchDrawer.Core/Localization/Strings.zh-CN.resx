@@ -918,6 +918,12 @@
   <data name="TaskTextCannotExceedCharacters" xml:space="preserve">
     <value>待办内容不能超过 {0} 个字符。</value>
   </data>
+  <data name="SqliteVersionTooOld" xml:space="preserve">
+    <value>当前 Windows 提供的 SQLite 版本为 {0}，WitchDrawer 需要 3.24.0 或更高版本才能保存设置。请更新 Windows 后重试，无需删除数据库。</value>
+  </data>
+  <data name="SqliteJsonUnavailable" xml:space="preserve">
+    <value>当前 Windows 提供的 SQLite {0} 缺少读取盒子和恢复文件所需的 JSON 功能。请更新 Windows 后重试，无需删除数据库。</value>
+  </data>
   <data name="InvalidDatabasePath" xml:space="preserve">
     <value>数据库路径无效: </value>
   </data>

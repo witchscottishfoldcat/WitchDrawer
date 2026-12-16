@@ -1,21 +1,27 @@
 using WitchDrawer.Core.Localization;
 using Microsoft.Data.Sqlite;
+using WitchDrawer.Core.Logging;
 using WitchDrawer.Core.Models;
 using static WitchDrawer.Core.Storage.StorageRecords;
 
 namespace WitchDrawer.Core.Storage;
 
+public sealed class SqliteCompatibilityException(string message, Exception? innerException = null)
+    : InvalidOperationException(message, innerException);
+
 public sealed class DrawerRepository
 {
     private readonly string _databasePath;
+    private readonly IAppLogger? _logger;
     private volatile bool _migrationWriteLockHeld;
     private volatile bool _migrationPromoted;
 
     internal void MarkMigrationPromoted() => _migrationPromoted = true;
 
-    public DrawerRepository(string databasePath)
+    public DrawerRepository(string databasePath, IAppLogger? logger = null)
     {
         _databasePath = databasePath;
+        _logger = logger;
         Boxes = new BoxRepository(() => CreateConnection());
         Items = new ItemRepository(() => CreateConnection());
         Search = new SearchRepository(() => CreateConnection());
@@ -45,6 +51,9 @@ public sealed class DrawerRepository
 
             await using var connection = CreateConnection();
             await connection.OpenAsync(cancellationToken);
+            var version = connection.ServerVersion;
+            _logger?.Info($"SQLite version: {version}");
+            await CheckSqliteCompatibilityAsync(connection, version, cancellationToken);
 
             // journal_mode 需要在同目录创建旁路文件；单独执行便于定位 Error 14。
             await ExecuteNonQueryAsync(connection, "PRAGMA journal_mode=WAL;", cancellationToken);
@@ -507,6 +516,27 @@ public sealed class DrawerRepository
 
         // 目录创建失败、只读卷、路径冲突等 IO 问题同样应给出可操作的数据目录提示。
         return exception is IOException or UnauthorizedAccessException;
+    }
+
+    internal static async Task CheckSqliteCompatibilityAsync(
+        SqliteConnection connection, string version, CancellationToken cancellationToken)
+    {
+        // Settings use UPSERT. JSON support varies by build even at the same version.
+        if (Version.TryParse(version, out var parsed) && parsed < new Version(3, 24))
+            throw new SqliteCompatibilityException(Strings.Format("SqliteVersionTooOld", version));
+
+        using var command = connection.CreateCommand();
+        command.CommandText = """SELECT json_extract(value, '$.id') FROM json_each('[{"id":1}]');""";
+        try
+        {
+            await command.ExecuteScalarAsync(cancellationToken);
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode == 1 &&
+            (ex.Message.Contains("no such table: json_each", StringComparison.OrdinalIgnoreCase) ||
+             ex.Message.Contains("no such function: json_extract", StringComparison.OrdinalIgnoreCase)))
+        {
+            throw new SqliteCompatibilityException(Strings.Format("SqliteJsonUnavailable", version), ex);
+        }
     }
 
     private static async Task ExecuteNonQueryAsync(

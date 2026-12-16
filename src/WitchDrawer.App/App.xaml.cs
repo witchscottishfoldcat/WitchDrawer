@@ -114,7 +114,7 @@ public partial class App : Application
             }
 
             startupTimer.Mark("启动快捷方式迁移完成");
-            var repository = new DrawerRepository(paths.DatabasePath);
+            var repository = new DrawerRepository(paths.DatabasePath, logger);
             var changes = new BoxChangeNotifier(logger);
             var drawerService = new DrawerService(paths, repository, changes,
                 new WindowsAuthorizedFileMover(ConfirmSilentMove));
@@ -387,20 +387,21 @@ public partial class App : Application
         catch (Exception exception)
         {
             desktopReady.TrySetException(exception);
-            var sb = new System.Text.StringBuilder();
-            var ex = exception;
-            while (ex != null)
+            if (exception is SqliteCompatibilityException)
             {
-                sb.AppendLine(ex.GetType().Name + ": " + ex.Message);
-                sb.AppendLine(ex.StackTrace);
-                sb.AppendLine("---");
-                ex = ex.InnerException;
+                MessageBox.Show(exception.Message, "WitchDrawer", MessageBoxButton.OK, MessageBoxImage.Error);
             }
-            MessageBox.Show(
-                sb.ToString(),
-                "WitchDrawer startup failed",
-                MessageBoxButton.OK,
-                MessageBoxImage.Error);
+            else
+            {
+                var sb = new StringBuilder();
+                for (var ex = exception; ex != null; ex = ex.InnerException)
+                {
+                    sb.AppendLine(ex.GetType().Name + ": " + ex.Message);
+                    sb.AppendLine(ex.StackTrace);
+                    sb.AppendLine("---");
+                }
+                MessageBox.Show(sb.ToString(), "WitchDrawer startup failed", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
             if (_logger is FileAppLogger fileLogger)
             {
                 fileLogger.Error(exception, "Application startup failed.");
