@@ -260,6 +260,157 @@ public sealed class DesktopWindowLayerTests
             }
         });
 
+    [Fact]
+    public void OwnedGroup_SettlesAboveShellWorkerSurfaceWithoutRewriteLoop() =>
+        DesktopLayerUpdateQueueTests.RunSta(() =>
+        {
+            var host = CreateWindow();
+            var app = CreateWindow();
+            var first = CreateWindow();
+            var second = CreateWindow();
+            nint surface = 0;
+            try
+            {
+                host.Show();
+                var owner = new WindowInteropHelper(host).Handle;
+
+                DesktopToolWindow Attach(Window window)
+                {
+                    var native = new DesktopToolWindow(new WindowInteropHelper(window).EnsureHandle());
+                    Assert.True(native.TryAttachToDesktop(owner));
+                    window.Show();
+                    return native;
+                }
+                var a = Attach(first).Handle;
+                var b = Attach(second).Handle;
+                app.Show();
+                var application = new WindowInteropHelper(app).Handle;
+
+                // Windows 11 keeps persistent WorkerW surfaces directly above Progman.
+                // Insert one into the desktop band, directly above the owner.
+                surface = CreateShellSurface();
+                Assert.NotEqual(nint.Zero, surface);
+                var top = GetWindow(owner, 3);
+                Assert.Equal(a, top);
+                User32Interop.SetWindowPos(surface, top, 0, 0, 0, 0, 0x0013);
+                Assert.True(IsAbove(surface, owner));
+
+                var changes = 0;
+                nint CountChanges(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
+                {
+                    if (message == 0x0046) changes++;
+                    return 0;
+                }
+                HwndSource.FromHwnd(a)!.AddHook(CountChanges);
+                HwndSource.FromHwnd(b)!.AddHook(CountChanges);
+
+                // Boxes stay above the shell surface and below applications.
+                DesktopWindowLayer.RepairOwnedOrder(owner, [b, a]);
+                Assert.True(IsAbove(a, surface) && IsAbove(b, surface));
+                Assert.True(IsAbove(application, a) && IsAbove(application, b));
+
+                // The settled band is not rewritten on repeated notifications.
+                changes = 0;
+                for (var index = 0; index < 100; index++)
+                    DesktopWindowLayer.RepairOwnedOrder(owner, [b, a]);
+                Assert.Equal(0, changes);
+
+                // A box popped above an application returns above the shell surface,
+                // still below the application, and the repaired band stays settled.
+                Raise(b);
+                Assert.True(IsAbove(b, application));
+                DesktopWindowLayer.RepairOwnedOrder(owner, [b, a]);
+                Assert.True(IsAbove(application, a) && IsAbove(application, b));
+                Assert.True(IsAbove(a, surface) && IsAbove(b, surface));
+                Assert.Equal(owner, GetWindow(a, 4));
+                Assert.Equal(owner, GetWindow(b, 4));
+
+                changes = 0;
+                for (var index = 0; index < 100; index++)
+                    DesktopWindowLayer.RepairOwnedOrder(owner, [b, a]);
+                Assert.Equal(0, changes);
+                Assert.True(IsAbove(application, a) && IsAbove(application, b));
+                Assert.True(IsAbove(a, surface) && IsAbove(b, surface));
+            }
+            finally
+            {
+                if (surface != 0) DestroyWindow(surface);
+                second.Close();
+                first.Close();
+                app.Close();
+                host.Close();
+            }
+        });
+
+    // SWP_NOOWNERZORDER keeps the raise from dragging the shell owner family along.
+    private static void Raise(nint handle) =>
+        User32Interop.SetWindowPos(handle, 0, 0, 0, 0, 0,
+            User32Interop.SetWindowPosNoSize | User32Interop.SetWindowPosNoMove
+            | User32Interop.SetWindowPosNoActivate | 0x0200);
+
+    private static nint CreateShellSurface()
+    {
+        EnsureShellSurfaceClass();
+        return CreateWindowExW(0, ShellSurfaceClassName, "", 0x90000000, 0, 0, 10, 10,
+            0, 0, GetModuleHandleW(null), 0);
+    }
+
+    private const string ShellSurfaceClassName = "WorkerW";
+    private static readonly object s_shellSurfaceGate = new();
+    private static readonly WindowProc s_shellSurfaceProc = DefWindowProcW;
+    private static bool s_shellSurfaceRegistered;
+
+    private static void EnsureShellSurfaceClass()
+    {
+        lock (s_shellSurfaceGate)
+        {
+            if (s_shellSurfaceRegistered) return;
+            var windowClass = new WindowClassEx
+            {
+                Size = (uint)Marshal.SizeOf<WindowClassEx>(),
+                WindowProc = Marshal.GetFunctionPointerForDelegate(s_shellSurfaceProc),
+                Instance = GetModuleHandleW(null),
+                ClassName = ShellSurfaceClassName
+            };
+            var atom = RegisterClassExW(ref windowClass);
+            if (atom == 0 && Marshal.GetLastWin32Error() != 1410) // ERROR_CLASS_ALREADY_EXISTS
+                throw new InvalidOperationException("Failed to register the shell surface test class.");
+            s_shellSurfaceRegistered = true;
+        }
+    }
+
+    private delegate nint WindowProc(nint hwnd, uint message, nint wParam, nint lParam);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WindowClassEx
+    {
+        public uint Size;
+        public uint Style;
+        public nint WindowProc;
+        public int ClassExtraBytes;
+        public int WindowExtraBytes;
+        public nint Instance;
+        public nint Icon;
+        public nint Cursor;
+        public nint Background;
+        [MarshalAs(UnmanagedType.LPWStr)] public string? MenuName;
+        [MarshalAs(UnmanagedType.LPWStr)] public string ClassName;
+        public nint SmallIcon;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern ushort RegisterClassExW(ref WindowClassEx windowClass);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern nint CreateWindowExW(uint exStyle, string className, string windowName,
+        uint style, int x, int y, int width, int height, nint parent, nint menu, nint instance, nint parameter);
+    [DllImport("user32.dll", EntryPoint = "DefWindowProcW")]
+    private static extern nint DefWindowProcW(nint hwnd, uint message, nint wparam, nint lparam);
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DestroyWindow(nint window);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern nint GetModuleHandleW(string? moduleName);
+
     private static Window CreateWindow() => new()
     {
         ShowActivated = false, ShowInTaskbar = false, WindowStyle = WindowStyle.None,
