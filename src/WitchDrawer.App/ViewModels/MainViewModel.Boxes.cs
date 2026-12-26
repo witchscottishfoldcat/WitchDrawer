@@ -400,9 +400,11 @@ public sealed partial class MainViewModel
             return;
         }
 
+        string? leftoverMessage = null;
         await RunBusyAsync(async () =>
         {
             var result = await _drawerService.DeleteBoxAsync(selectedBox.Id);
+            leftoverMessage = result.LeftoverMessage;
 
             var boxes = await _drawerService.GetBoxesAsync();
             var presentedBoxes = await LoadBoxPresentationAsync(boxes);
@@ -427,6 +429,9 @@ public sealed partial class MainViewModel
             StatusText = result.StatusMessage;
             BoxesChanged?.Invoke(this, new(selectedBox.Id));
         });
+
+        // Shown after the operation ends, so an open dialog does not keep the window busy.
+        if (leftoverMessage is not null) LeftoverFilesFound?.Invoke(this, leftoverMessage);
     }
 
     private async Task RenameSelectedBoxAsync(string? newName)

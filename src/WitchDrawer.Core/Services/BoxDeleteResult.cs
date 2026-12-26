@@ -11,8 +11,15 @@ public sealed record BoxDeleteResult(
     int RestoredCount,
     int FailedCount,
     IReadOnlyList<string> Failures,
-    int MissingCount = 0)
+    int MissingCount = 0,
+    int LeftoverCount = 0,
+    string? LeftoverDirectory = null)
 {
+    /// <summary>Set when the box folder still holds entries the app never registered.</summary>
+    public string? LeftoverMessage => LeftoverCount > 0
+        ? Strings.Format("UnregisteredFilesWereLeftInTheBoxFolder", LeftoverCount, LeftoverDirectory!)
+        : null;
+
     public string StatusMessage
     {
         get

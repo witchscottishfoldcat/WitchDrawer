@@ -784,6 +784,10 @@
   <data name="DeletedRestoredItems" xml:space="preserve">
     <value>已删除 {0}，已还原 {1} 项{2}</value>
   </data>
+  <data name="UnregisteredFilesWereLeftInTheBoxFolder" xml:space="preserve">
+    <value>盒子已删除，但它的文件夹里还有 {0} 项没有登记过的内容，已原样保留：
+{1}</value>
+  </data>
   <data name="TheDestinationIsAlreadyTheCurrentDataFolderNo" xml:space="preserve">
     <value>目标文件夹与当前数据目录相同，无需迁移。</value>
   </data>

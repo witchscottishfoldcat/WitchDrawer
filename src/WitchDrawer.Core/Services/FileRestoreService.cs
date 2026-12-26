@@ -118,7 +118,7 @@ internal sealed class FileRestoreService(
 
         await boxesRepo.RemoveBoxAsync(boxId, cancellationToken);
         Changes.Publish(boxId);
-        TryDeleteBoxStorageDirectory(box);
+        var (leftoverCount, leftoverDirectory) = CleanUpBoxStorageDirectory(box);
 
         return new BoxDeleteResult(
             box.Id,
@@ -128,7 +128,9 @@ internal sealed class FileRestoreService(
             RestoredCount: restoredCount,
             FailedCount: 0,
             Failures: Array.Empty<string>(),
-            MissingCount: missingCount);
+            MissingCount: missingCount,
+            LeftoverCount: leftoverCount,
+            LeftoverDirectory: leftoverDirectory);
     }
 
     private async Task<ItemDeleteResult> RestoreAndRemoveStoredItemAsync(
@@ -295,22 +297,22 @@ internal sealed class FileRestoreService(
         return Path.GetFullPath(desktopPath);
     }
 
-    private void TryDeleteBoxStorageDirectory(Box box)
+    private (int LeftoverCount, string? Directory) CleanUpBoxStorageDirectory(Box box)
     {
         try
         {
             var fullStoragePath = _storage.Resolve(box);
+            if (!Directory.Exists(fullStoragePath)) return default;
 
-            if (Directory.Exists(fullStoragePath)
-                && Directory.GetFileSystemEntries(fullStoragePath).Length == 0)
-            {
-                Directory.Delete(fullStoragePath, recursive: false);
-            }
+            var leftoverCount = Directory.GetFileSystemEntries(fullStoragePath).Length;
+            if (leftoverCount > 0) return (leftoverCount, fullStoragePath);
+            Directory.Delete(fullStoragePath, recursive: false);
         }
         catch
         {
             // Storage cleanup is best-effort.
         }
+        return default;
     }
 
     private sealed record RestorePlan(

@@ -138,6 +138,9 @@ public sealed partial class MainViewModel : ObservableObject, IBoxContentRefresh
 
     public event EventHandler<BoxesChangedEventArgs>? BoxesChanged;
 
+    /// <summary>Raised with a message for the user when a deleted box left files behind.</summary>
+    public event EventHandler<string>? LeftoverFilesFound;
+
     public ResettableObservableCollection<BoxViewModel> Boxes { get; } = [];
 
     public ResettableObservableCollection<DrawerItemViewModel> Items { get; } = [];

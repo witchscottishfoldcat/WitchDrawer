@@ -64,6 +64,28 @@ public sealed class BoxListOperationTests
     });
 
     [Fact]
+    public Task DeletingABoxWithUnregisteredFiles_TellsTheUserWhereTheyAre() => RunAsync(async (viewModel, _, _) =>
+    {
+        var messages = new List<string>();
+        viewModel.LeftoverFilesFound += (_, message) =>
+        {
+            Assert.False(viewModel.IsBusy);
+            messages.Add(message);
+        };
+        await viewModel.CreateDrawerBoxCommand.ExecuteAsync(null);
+        await viewModel.DeleteSelectedBoxCommand.ExecuteAsync(null);
+        Assert.Empty(messages);
+
+        await viewModel.CreateDrawerBoxCommand.ExecuteAsync(null);
+        var directory = viewModel.SelectedBox!.Model.StoragePath!;
+        File.WriteAllText(Path.Combine(directory, "stray.txt"), "not registered");
+        await viewModel.DeleteSelectedBoxCommand.ExecuteAsync(null);
+
+        Assert.Contains(Path.GetFullPath(directory), Assert.Single(messages));
+        Assert.True(File.Exists(Path.Combine(directory, "stray.txt")));
+    });
+
+    [Fact]
     public async Task RecordCrash_WritesTheExceptionBeforeTheProcessEnds()
     {
         var root = Path.Combine(Path.GetTempPath(), "WitchDrawerTests", Guid.NewGuid().ToString("N"));

@@ -182,6 +182,8 @@ public partial class App : Application
             _mainWindow.InitializeMessageSource(quickPanelHotKey);
             startupTimer.Mark("窗口消息源就绪");
             var refreshCoordinator = new StartupBoxRefreshCoordinator();
+            mainViewModel.LeftoverFilesFound += (_, message) =>
+                DialogService.Shared.Notify(message, Strings.Get("DeleteBox"));
 
             // 这些事件处理器是 async void：刷新期间的异常（如 SQLite 写入失败）会直接逃出
             // 成为进程级未处理异常，必须就地捕获记录。

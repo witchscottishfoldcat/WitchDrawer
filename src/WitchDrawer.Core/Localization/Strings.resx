@@ -784,6 +784,10 @@ Saved to: {1}</value>
   <data name="DeletedRestoredItems" xml:space="preserve">
     <value>Deleted {0}; restored {1} items{2}</value>
   </data>
+  <data name="UnregisteredFilesWereLeftInTheBoxFolder" xml:space="preserve">
+    <value>The box was deleted, but its folder still holds {0} items that are not registered in WitchDrawer. They were left untouched:
+{1}</value>
+  </data>
   <data name="TheDestinationIsAlreadyTheCurrentDataFolderNo" xml:space="preserve">
     <value>The destination is already the current data folder. No migration is needed.</value>
   </data>
