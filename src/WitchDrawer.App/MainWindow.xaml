@@ -86,12 +86,14 @@
                 </Border>
 
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,16,0">
-                    <Border Background="{DynamicResource PanelAltBrush}"
+                    <Border x:Name="TitleHotKeyHint"
+                            Visibility="Collapsed"
+                            Background="{DynamicResource PanelAltBrush}"
                             BorderThickness="0"
                             CornerRadius="9"
                             Padding="10,5"
                             Margin="0,0,10,0">
-                        <TextBlock Text="Ctrl+Alt+W"
+                        <TextBlock x:Name="TitleHotKeyText"
                                    Foreground="{DynamicResource TextMutedBrush}"
                                    FontSize="11"
                                    FontWeight="Medium" />

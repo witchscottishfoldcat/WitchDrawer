@@ -183,6 +183,9 @@ public partial class MainWindow
     private void UpdateHotKeyUi(string statusText)
     {
         _hotKeyStatus = statusText;
+        TitleHotKeyText.Text = _quickPanelHotKey.DisplayText;
+        // Do not advertise a shortcut that another app holds.
+        TitleHotKeyHint.Visibility = _isHotKeyRegistered ? Visibility.Visible : Visibility.Collapsed;
         if (_settingsPage is not { } page) return;
         page.QuickPanelHotKeyButton.Content = _quickPanelHotKey.DisplayText;
         page.QuickPanelHotKeyStatusText.Text = statusText;
