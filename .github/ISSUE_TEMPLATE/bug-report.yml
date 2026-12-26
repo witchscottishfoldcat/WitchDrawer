@@ -1,0 +1,43 @@
+name: 问题反馈 / Bug report
+description: 软件崩溃、文件异常、显示错误等问题。
+title: "[Bug] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        文件丢失或移动异常时，请先不要删除数据目录或重装，以免影响恢复。
+        日志可能包含文件名和路径，上传前请检查并遮盖隐私内容。
+  - type: input
+    id: app-version
+    attributes: {label: 应用版本 / App version, description: "可在“关于”页查看。", placeholder: "1.5.6"}
+    validations: {required: true}
+  - type: input
+    id: windows-version
+    attributes: {label: Windows 版本 / Windows version, description: "按 Win+R 运行 winver 查看。", placeholder: "Windows 11 24H2 (26100.1234)"}
+    validations: {required: true}
+  - type: dropdown
+    id: installation
+    attributes:
+      label: 安装方式 / Installation
+      options: [安装包 / Installer, 便携版 ZIP / Portable ZIP, 自行编译 / Built from source]
+    validations: {required: true}
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤 / Steps to reproduce
+      placeholder: |
+        1.
+        2.
+        3.
+    validations: {required: true}
+  - type: textarea
+    id: behavior
+    attributes: {label: 实际结果和预期结果 / Actual and expected behavior}
+    validations: {required: true}
+  - type: textarea
+    id: logs
+    attributes: {label: 日志和截图 / Logs and screenshots, description: "可从“关于”页导出诊断日志，日志包不包含数据库或文件内容。"}
+  - type: textarea
+    id: environment
+    attributes: {label: 其他环境信息 / Environment, description: "如多显示器、缩放比例、网络盘、桌面美化软件或安全软件。"}
