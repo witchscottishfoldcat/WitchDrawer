@@ -130,18 +130,18 @@ public sealed partial class MainViewModel
         }
 
         var originalIndex = Boxes.IndexOf(draggedBox);
-        var originalOrder = Boxes.Select(box => box.Id).ToArray();
-        Boxes.RemoveAt(originalIndex);
-
         var targetIndex = Boxes.IndexOf(targetBox);
         var insertionIndex = insertAfter ? targetIndex + 1 : targetIndex;
-        Boxes.Insert(insertionIndex, draggedBox);
-
-        var reorderedIds = Boxes.Select(box => box.Id).ToArray();
-        if (reorderedIds.SequenceEqual(originalOrder))
+        // Removing the dragged box first shifts every later position by one.
+        if (originalIndex < insertionIndex) insertionIndex--;
+        if (insertionIndex == originalIndex)
         {
             return;
         }
+
+        // Move keeps the sidebar selection; removing and inserting would clear it.
+        Boxes.Move(originalIndex, insertionIndex);
+        var reorderedIds = Boxes.Select(box => box.Id).ToArray();
 
         try
         {
