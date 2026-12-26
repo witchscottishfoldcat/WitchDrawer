@@ -25,14 +25,20 @@ public partial class DesktopBoxWindow
     {
         // The secondary popup owns a separate HWND and has no grid drop slots.
         CancelPendingDragLeaveReset();
-        if (!ViewModel.IsBusy && _applicationDrop.TryHandle(e, e.RoutedEvent == DragDrop.PreviewDropEvent)) return;
+        var drop = e.RoutedEvent == DragDrop.PreviewDropEvent;
+        if (ViewModel.IsBusy)
+        {
+            if (drop) _applicationDrop.Reset();
+            else _applicationDrop.Invalidate();
+        }
+        else if (_applicationDrop.TryHandle(e, drop)) return;
         e.Handled = true;
         e.Effects = DragDropEffects.None;
     }
 
     private void OnPreviewDragOver(object sender, DragEventArgs e)
     {
-        // 紧跟 DragLeave 的 DragOver 说明只是 resize churn：取消待执行的复位。
+        // WPF 切换命中的子控件时只发 Leave + Enter，松手前不一定还有 Over。
         CancelPendingDragLeaveReset();
         CancelPendingHoverRollUp();
         if (ViewModel.IsRolledUp)
@@ -49,7 +55,7 @@ public partial class DesktopBoxWindow
 
         if (ViewModel.IsTodoBox || ViewModel.IsBusy)
         {
-            _applicationDrop.Reset();
+            _applicationDrop.Invalidate();
             ViewModel.IsDragOver = false;
             e.Effects = DragDropEffects.None;
             e.Handled = true;
@@ -119,8 +125,7 @@ public partial class DesktopBoxWindow
         ScheduleHoverRollUp();
         // SizeToContent 窗口随拖拽预览在指针下方生长时，OLE 会补发 DragLeave/DragEnter 对
         // （churn）。若在此同步复位，就会出现"复位→下一帧 DragOver 再显示→再复位"的疯狂频闪。
-        // 改为延迟复位：churn 场景紧跟的 DragOver 会取消它；真正离开/取消时没有后续
-        // DragOver，复位在极短延迟后生效（肉眼不可辨）。
+        // 延迟复位由紧跟的 DragEnter 或 DragOver 取消，真正离开/取消时才生效。
         var cts = new CancellationTokenSource();
         var previous = Interlocked.Exchange(ref _dragLeaveResetCts, cts);
         previous?.Cancel();
@@ -455,11 +460,15 @@ public partial class DesktopBoxWindow
         }
     }
 
-    private void ResetDragVisualState()
+    private void ResetDragVisualState(bool preserveTarget = false)
     {
-        _applicationDrop.Reset();
-        // 立即复位（落放/拖拽结束/全局清理）：任何延迟复位都取消。
-        CancelPendingDragLeaveReset();
+        // 失焦不代表拖拽结束。保留目标保护，也让已离开的拖拽按时释放。
+        if (preserveTarget) _applicationDrop.Invalidate();
+        else
+        {
+            _applicationDrop.Reset();
+            CancelPendingDragLeaveReset();
+        }
         ViewModel.HideDragPreview();
         HideMappingListDropIndicator();
         ViewModel.IsDragOver = false;

@@ -1,11 +1,14 @@
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
+using System.Security.Cryptography;
 
 namespace WitchDrawer.Native.Files;
 
 /// <summary>Forwards files to the Shell drop handler of an application icon.</summary>
 public static class ApplicationFileDrop
 {
+    public sealed record Target(string Executable, string? ShortcutHash = null);
+
     private const uint Copy = 1;
     private const uint LeftButton = 1;
     private static readonly Guid ShellUiObject = new("3981E225-F559-11D3-8E3A-00C04F6837D5");
@@ -19,28 +22,38 @@ public static class ApplicationFileDrop
 
     // null means a confirmed non-application. An unreadable shortcut must NOT
     // grant permission to import/move a file onto the underlying box.
-    public static Task<string?> ResolveAsync(string path) =>
-        StaShellWorker.RunAsync(() => Resolve(path));
+    public static Task<Target?> ResolveAsync(string path) =>
+        StaShellWorker.RunAsync(() =>
+        {
+            using var link = OpenShortcut(path);
+            return Resolve(path, link);
+        });
 
-    private static string? Resolve(string path)
+    private static FileStream? OpenShortcut(string path) =>
+        IsCandidate(path) && IsLink(path) ? File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read) : null;
+
+    private static Target? Resolve(string path, FileStream? link)
     {
         if (!IsCandidate(path)) return null;
-        var target = IsLink(path) ? WindowsFileShellActions.ResolveShortcutTarget(path) : path;
-        return IsExecutable(target) && !File.GetAttributes(target).HasFlag(FileAttributes.Directory)
-            ? target : null;
+        var target = link is null ? path : WindowsFileShellActions.ResolveShortcutTarget(path);
+        if (!IsExecutable(target) || File.GetAttributes(target).HasFlag(FileAttributes.Directory)) return null;
+
+        // Shell also honors arguments, working directory and other link properties.
+        // Inspect and fingerprint the same read-locked version on the STA worker.
+        return new Target(target, link is null ? null : Convert.ToHexString(SHA256.HashData(link)));
     }
 
-    public static Task<bool> OpenAsync(string icon, string executable, string[] files, int screenX, int screenY) =>
-        StaShellWorker.RunAsync(() => Open(icon, executable, files, new ScreenPoint(screenX, screenY)));
+    public static Task<bool> OpenAsync(string icon, Target preview, string[] files, int screenX, int screenY) =>
+        StaShellWorker.RunAsync(() => Open(icon, preview, files, new ScreenPoint(screenX, screenY)));
 
-    private static bool Open(string icon, string executable, string[] files, ScreenPoint point)
+    private static bool Open(string icon, Target preview, string[] files, ScreenPoint point)
     {
         if (files.Length == 0 || !IsCandidate(icon)) return false;
         foreach (var file in files)
         {
             if (!Path.IsPathFullyQualified(file) || !File.Exists(file)
                 || string.Equals(file, icon, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(file, executable, StringComparison.OrdinalIgnoreCase)) return false;
+                || string.Equals(file, preview.Executable, StringComparison.OrdinalIgnoreCase)) return false;
         }
 
         IShellItem? item = null;
@@ -51,9 +64,9 @@ public static class ApplicationFileDrop
         {
             // Recheck the actual destination and keep the shortcut stable through Drop.
             // A folder shortcut also offers IDropTarget and would perform a file operation.
-            using var link = IsLink(icon) ? File.Open(icon, FileMode.Open, FileAccess.Read, FileShare.Read) : null;
-            if (Resolve(icon) is not { } current ||
-                !current.Equals(executable, StringComparison.OrdinalIgnoreCase)) return false;
+            using var link = OpenShortcut(icon);
+            if (Resolve(icon, link) is not { } current || current.ShortcutHash != preview.ShortcutHash ||
+                !current.Executable.Equals(preview.Executable, StringComparison.OrdinalIgnoreCase)) return false;
 
             // Bind to the original link to preserve its arguments and working directory.
             SHCreateItemFromParsingName(icon, 0, typeof(IShellItem).GUID, out item);

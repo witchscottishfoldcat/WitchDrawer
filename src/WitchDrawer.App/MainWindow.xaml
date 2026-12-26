@@ -23,6 +23,7 @@
         Drop="OnFilesDropped"
         PreviewMouseDown="OnMainWindowPreviewMouseDown"
         Deactivated="OnMainWindowDeactivated"
+        PreviewDragEnter="OnPreviewDragOver"
         PreviewDragOver="OnPreviewDragOver">
     <Window.Resources>
         <ResourceDictionary>

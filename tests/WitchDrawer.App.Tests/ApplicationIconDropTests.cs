@@ -3,11 +3,14 @@ using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Threading;
 using WitchDrawer.App.Infrastructure;
 using WitchDrawer.App.ViewModels;
 using WitchDrawer.App.Views;
 using WitchDrawer.Core.Logging;
 using WitchDrawer.Core.Models;
+using DropTarget = WitchDrawer.Native.Files.ApplicationFileDrop.Target;
 
 namespace WitchDrawer.App.Tests;
 
@@ -134,11 +137,11 @@ public sealed class ApplicationIconDropTests
     public void ResolutionCannotChangeTheLastPreviewAtButtonUp(string? result) =>
         DesktopLayerUpdateQueueTests.RunSta(() =>
         {
-            var pending = new TaskCompletionSource<string?>();
+            var pending = new TaskCompletionSource<DropTarget?>();
             using var view = new DropView(_ => pending.Task);
             var drag = view.BeginInternal();
             AssertBlocked(view.Send());
-            pending.SetResult(result);
+            pending.SetResult(result is null ? null : new DropTarget(result));
             AssertBlocked(view.Send(drop: true));
             Assert.True(drag.WasDroppedInsideWitchDrawer);
             Assert.Empty(view.Opened);
@@ -155,7 +158,7 @@ public sealed class ApplicationIconDropTests
     [Fact]
     public void FailedShortcutResolutionAndUnpreviewedDropCannotImport() => DesktopLayerUpdateQueueTests.RunSta(() =>
     {
-        using var view = new DropView(_ => Task.FromException<string?>(new IOException("locked")));
+        using var view = new DropView(_ => Task.FromException<DropTarget?>(new IOException("locked")));
         view.BeginInternal();
         AssertBlocked(view.Send(drop: true));
         view.BeginInternal();
@@ -181,6 +184,76 @@ public sealed class ApplicationIconDropTests
                 Assert.True(SpinWait.SpinUntil(() => !view.Send().Handled, TimeSpan.FromSeconds(3)));
                 Assert.False(view.Send(drop: true).Handled);
             }
+            Assert.Empty(view.Opened);
+        });
+
+    [Fact]
+    public void OleChildSwitchAtSamePointKeepsReplacementBlockedAfterLeaveCleanup() =>
+        DesktopLayerUpdateQueueTests.RunSta(() =>
+        {
+            using var view = new DropView();
+            var drag = view.BeginInternal();
+            view.EnableOle();
+            Assert.Equal(DragDropEffects.Copy, view.Ole("OleDragEnter"));
+            view.Frame.DataContext = new DrawerItemViewModel(Item(@"C:\other.txt"));
+            view.Frame.Child.IsHitTestVisible = false;
+            Assert.Equal(DragDropEffects.None, view.Ole("OleDragOver"));
+            Assert.Equal(1, view.Leaves);
+            Assert.Equal(2, view.Entries);
+            Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+            Assert.Equal(DragDropEffects.None, view.Ole("OleDrop"));
+            Assert.True(drag.WasDroppedInsideWitchDrawer);
+            Assert.Null(drag.TargetBoxId);
+            Assert.Empty(view.Opened);
+        });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OleChildSwitchToEdgeAllowsImmediateBoxDrop(bool externalShortcut) =>
+        DesktopLayerUpdateQueueTests.RunSta(() =>
+        {
+            using var view = new DropView();
+            if (externalShortcut) view.Data = new DataObject(DataFormats.FileDrop, new[] { @"C:\other.lnk" });
+            else view.BeginInternal();
+            view.EnableOle();
+            Assert.Equal(externalShortcut ? DragDropEffects.Move : DragDropEffects.Copy, view.Ole("OleDragEnter"));
+            Assert.Equal(DragDropEffects.Move, view.Ole("OleDragOver", 2));
+            Assert.Equal(2, view.Entries);
+            Assert.Equal(DragDropEffects.Move, view.Ole("OleDrop", 2));
+            Assert.Empty(view.Opened);
+        });
+
+    [Fact]
+    public void OleNewExternalDragBeforeLeaveCleanupUsesOnlySecondFile() =>
+        DesktopLayerUpdateQueueTests.RunSta(() =>
+        {
+            using var view = new DropView();
+            view.EnableOle();
+            var second = typeof(ApplicationIconDrop).Assembly.Location;
+            foreach (var path in new[] { typeof(ApplicationIconDropTests).Assembly.Location, second })
+            {
+                view.Data = new DataObject(DataFormats.FileDrop, new[] { path });
+                view.Ole("OleDragEnter");
+                Assert.True(SpinWait.SpinUntil(() => view.Ole("OleDragOver") == DragDropEffects.Copy,
+                    TimeSpan.FromSeconds(3)));
+                if (path != second) view.Ole("OleDragLeave");
+            }
+            Assert.Equal(DragDropEffects.Copy, view.Ole("OleDrop"));
+            Assert.Equal(second, Assert.Single(view.OpenedFiles!));
+        });
+
+    [Fact]
+    public void BusyStateCannotClearTheGuardUnderAStationaryPointer() =>
+        DesktopLayerUpdateQueueTests.RunSta(() =>
+        {
+            using var view = new DropView();
+            view.BeginInternal();
+            Assert.Equal(DragDropEffects.Copy, view.Send().Effects);
+            view.Handler.Invalidate();
+            view.Frame.DataContext = new DrawerItemViewModel(Item(@"C:\other.txt"));
+            AssertBlocked(view.Send());
+            AssertBlocked(view.Send(drop: true));
             Assert.Empty(view.Opened);
         });
 
@@ -217,15 +290,18 @@ public sealed class ApplicationIconDropTests
         public DataObject Data { get; set; } = new();
         public List<string> Opened { get; } = [];
         public string[]? OpenedFiles { get; private set; }
+        private object? _ole;
+        public int Entries { get; private set; }
+        public int Leaves { get; private set; }
 
-        public DropView(Func<string, Task<string?>>? resolve = null)
+        public DropView(Func<string, Task<DropTarget?>>? resolve = null)
         {
             Handler = new ApplicationIconDrop(NullAppLogger.Instance, _ => { })
             {
                 ResolveShortcut = resolve ?? (_ => throw new InvalidOperationException()),
-                OpenFiles = (_, executable, files, _, _) =>
+                OpenFiles = (_, target, files, _, _) =>
                 {
-                    Opened.Add(executable);
+                    Opened.Add(target.Executable);
                     OpenedFiles = files;
                     return Task.FromResult(true);
                 }
@@ -244,6 +320,53 @@ public sealed class ApplicationIconDropTests
             Data = new DataObject();
             Data.SetData(DesktopBoxWindow.InternalDrawerItemDragFormat, drag, false);
             return drag;
+        }
+
+        // Exercise WPF hit testing and the actual Leave/Enter vs Over sequence.
+        // Directly constructing DragEventArgs cannot reproduce this transition.
+        public void EnableOle()
+        {
+            Frame.AllowDrop = true;
+            Frame.Background = Brushes.Transparent;
+            _image.Background = Brushes.Transparent;
+            _image.Margin = new Thickness(6);
+            Frame.UpdateLayout();
+            Frame.PreviewDragLeave += (_, _) =>
+            {
+                Leaves++;
+                Handler.Leave();
+            };
+            Frame.PreviewDragEnter += Preview;
+            Frame.PreviewDragOver += Preview;
+            Frame.PreviewDrop += Preview;
+            var type = typeof(DragDrop).Assembly.GetType("System.Windows.OleDropTarget", throwOnError: true)!;
+            _ole = type.GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)
+                .Single().Invoke([_host.Handle]);
+
+            void Preview(object sender, DragEventArgs e)
+            {
+                if (e.RoutedEvent == DragDrop.PreviewDragEnterEvent) Entries++;
+                if (Handler.TryHandle(e, e.RoutedEvent == DragDrop.PreviewDropEvent)) return;
+                e.Handled = true;
+                e.Effects = DragDropEffects.Move;
+            }
+        }
+
+        public DragDropEffects Ole(string name, int x = 20)
+        {
+            var p = Frame.PointToScreen(new Point(x, 20));
+            var point = ((long)(int)Math.Round(p.Y) << 32) | (uint)(int)Math.Round(p.X);
+            const int allowed = (int)(DragDropEffects.Move | DragDropEffects.Copy);
+            object[] args = name switch
+            {
+                "OleDragLeave" => [],
+                "OleDragOver" => [1, point, allowed],
+                _ => [Data, name == "OleDrop" ? 0 : 1, point, allowed]
+            };
+            var method = _ole!.GetType().GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+                .Single(m => m.Name.EndsWith("." + name, StringComparison.Ordinal));
+            Assert.Equal(0, method.Invoke(_ole, args));
+            return args.Length == 0 ? DragDropEffects.None : (DragDropEffects)(int)args[^1];
         }
 
         public DragEventArgs Send(bool drop = false, int x = 20, DragDropEffects allowed = DragDropEffects.Copy | DragDropEffects.Move)

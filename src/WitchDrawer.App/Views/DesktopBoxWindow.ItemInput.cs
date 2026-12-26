@@ -70,7 +70,7 @@ public partial class DesktopBoxWindow
     {
         DismissDrawerMenu(DrawerSecondaryPopup, _itemContextMenu);
         ClearItemSelection();
-        ResetDragVisualState();
+        ResetDragVisualState(preserveTarget: true);
     }
 
     /// <summary>

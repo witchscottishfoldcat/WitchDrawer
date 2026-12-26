@@ -24,6 +24,7 @@
         PreviewKeyDown="OnPreviewKeyDown"
         PreviewDrop="OnFilesDropped"
         Drop="OnFilesDropped"
+        PreviewDragEnter="OnPreviewDragOver"
         PreviewDragOver="OnPreviewDragOver"
         PreviewDragLeave="OnPreviewDragLeave"
         MouseEnter="OnWindowMouseEnter"
@@ -640,6 +641,7 @@
                    Closed="OnDrawerSecondaryPopupClosed">
                 <Border x:Name="DrawerSecondaryPopupRoot"
                         AllowDrop="True"
+                        PreviewDragEnter="OnDrawerPopupDrag"
                         PreviewDragOver="OnDrawerPopupDrag"
                         PreviewDrop="OnDrawerPopupDrag"
                         PreviewDragLeave="OnPreviewDragLeave"

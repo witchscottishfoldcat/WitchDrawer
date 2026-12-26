@@ -70,7 +70,7 @@ public partial class MainWindow : Window
         _quickPanelFactory = quickPanelFactory;
         _logger = logger;
         _applicationDrop = new ApplicationIconDrop(logger, viewModel.ReportStatus);
-        PreviewDragLeave += (_, _) => _applicationDrop.Reset();
+        PreviewDragLeave += (_, _) => _applicationDrop.Leave();
         _hotKeySettings = hotKeySettings;
         if (!silentStart) InitializeCenter();
 

@@ -92,7 +92,7 @@ public partial class DesktopBoxWindow
     private void OnWindowDeactivated(object? sender, EventArgs e)
     {
         ClearItemSelection();
-        ResetDragVisualState();
+        ResetDragVisualState(preserveTarget: true);
         QueueSendToBottom();
     }
 }

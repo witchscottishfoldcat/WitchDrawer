@@ -8,24 +8,26 @@ using WitchDrawer.Core.Localization;
 using WitchDrawer.Core.Logging;
 using WitchDrawer.Core.Models;
 using WitchDrawer.Native.Files;
+using DropTarget = WitchDrawer.Native.Files.ApplicationFileDrop.Target;
 
 namespace WitchDrawer.App.Infrastructure;
 
 /// <summary>One transient application drop target per window, independent of box slots.</summary>
 internal sealed class ApplicationIconDrop(IAppLogger logger, Action<string> showError)
 {
-    internal Func<string, Task<string?>> ResolveShortcut { get; init; } = ApplicationFileDrop.ResolveAsync;
-    internal Func<string, string, string[], int, int, Task<bool>> OpenFiles { get; init; } = ApplicationFileDrop.OpenAsync;
+    internal Func<string, Task<DropTarget?>> ResolveShortcut { get; init; } = ApplicationFileDrop.ResolveAsync;
+    internal Func<string, DropTarget, string[], int, int, Task<bool>> OpenFiles { get; init; } = ApplicationFileDrop.OpenAsync;
 
     private enum Route { Blocked, Box, Open }
-    private readonly record struct Decision(Route Route, string? Executable = null);
-    private sealed record Hover(FrameworkElement Frame, DrawerItemViewModel Item, Guid? DragId,
+    private readonly record struct Decision(Route Route, DropTarget? Target = null);
+    private sealed record Hover(FrameworkElement Frame, DrawerItemViewModel Item, Guid? DragId, IDataObject Data,
         string[] Files, Task<Decision> Inspection, UIElement Root, Rect Center)
     {
-        // Only DragOver commits a decision. An async completion cannot change
+        // Only DragEnter/DragOver commits a decision. An async completion cannot change
         // the effect between the last cursor feedback and button-up.
         public Decision Preview { get; set; }
         public bool Invalidated { get; set; }
+        public bool Leaving { get; set; }
     }
 
     private Hover? _hover;
@@ -56,6 +58,15 @@ internal sealed class ApplicationIconDrop(IAppLogger logger, Action<string> show
 
     internal bool TryHandle(DragEventArgs e, bool drop)
     {
+        // WPF keeps the same data object across child Leave/Enter transitions in
+        // one OLE drag. A fresh external drag has no internal DragId. Drop itself
+        // may rewrap the COM object, so Commit verifies the actual paths instead.
+        if (_hover is { } active)
+        {
+            active.Leaving = false;
+            if (!drop && !ReferenceEquals(active.Data, e.Data)) Reset();
+        }
+
         var frame = FindFrame(e.OriginalSource as DependencyObject);
         var item = frame?.DataContext is DrawerCoverTileViewModel tile
             ? tile.Item : frame?.DataContext as DrawerItemViewModel;
@@ -66,13 +77,12 @@ internal sealed class ApplicationIconDrop(IAppLogger logger, Action<string> show
             || previous.Frame != frame || previous.Item != item))
         {
             // A refresh can recycle the visual under a stationary pointer. Require
-            // a new DragOver outside the old center before accepting another target.
+            // a new preview outside the old center before accepting another target.
             if (drop || (PresentationSource.FromVisual(previous.Root) is { } source
                 && e.OriginalSource is Visual visual && PresentationSource.FromVisual(visual) == source
                 && previous.Center.Contains(e.GetPosition(previous.Root))))
             {
-                previous.Invalidated = true;
-                ClearHighlight();
+                Invalidate();
                 return Reject(e, drop);
             }
             Reset();
@@ -105,7 +115,7 @@ internal sealed class ApplicationIconDrop(IAppLogger logger, Action<string> show
             var files = payload?.FileToOpen is { } path ? [path] : ReadFiles(e);
             var root = PresentationSource.FromVisual(frame)?.RootVisual as UIElement ?? frame;
             var bounds = frame.TransformToAncestor(root).TransformBounds(CenterBounds(frame.RenderSize));
-            _hover = new Hover(frame, item, payload?.DragId, files,
+            _hover = new Hover(frame, item, payload?.DragId, e.Data, files,
                 InspectAsync(item.PathLabel, files, payload is null), root, bounds);
         }
 
@@ -152,9 +162,9 @@ internal sealed class ApplicationIconDrop(IAppLogger logger, Action<string> show
                     return new(Route.Box);
             }
 
-            var executable = WindowsFileShellActions.IsShortcut(icon)
-                ? await ResolveShortcut(icon).ConfigureAwait(false) : icon;
-            return executable is null ? new(Route.Box) : new(Route.Open, executable);
+            var target = WindowsFileShellActions.IsShortcut(icon)
+                ? await ResolveShortcut(icon).ConfigureAwait(false) : new DropTarget(icon);
+            return target is null ? new(Route.Box) : new(Route.Open, target);
         }
         catch (Exception ex)
         {
@@ -200,7 +210,7 @@ internal sealed class ApplicationIconDrop(IAppLogger logger, Action<string> show
         try
         {
             var point = hover.Frame.PointToScreen(e.GetPosition(hover.Frame));
-            if (await OpenFiles(hover.Item.PathLabel, hover.Preview.Executable!, hover.Files, (int)point.X, (int)point.Y))
+            if (await OpenFiles(hover.Item.PathLabel, hover.Preview.Target!, hover.Files, (int)point.X, (int)point.Y))
                 return;
         }
         catch (Exception ex) { logger.Error(ex, "Shell rejected the application drop."); }
@@ -216,6 +226,24 @@ internal sealed class ApplicationIconDrop(IAppLogger logger, Action<string> show
         _highlight = new Highlight(hover.Frame, Strings.Format("DropOpenWith", hover.Item.DisplayName))
             { IsHitTestVisible = false };
         layer.Add(_highlight);
+    }
+
+    internal void Leave()
+    {
+        if (_hover is not { } hover) return;
+        // WPF dispatches Leave and Enter synchronously when the hit child changes.
+        // Wait for the pair before deciding that the drag actually left the window.
+        hover.Leaving = true;
+        hover.Root.Dispatcher.InvokeAsync(() =>
+        {
+            if (ReferenceEquals(_hover, hover) && hover.Leaving) Reset();
+        });
+    }
+
+    internal void Invalidate()
+    {
+        if (_hover is { } hover) hover.Invalidated = true;
+        ClearHighlight();
     }
 
     internal void Reset()
