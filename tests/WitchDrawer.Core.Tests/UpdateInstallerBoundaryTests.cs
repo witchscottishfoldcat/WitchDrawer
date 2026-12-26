@@ -62,6 +62,23 @@ public sealed class UpdateInstallerBoundaryTests
         Assert.Equal(0, handler.Requests);
     }
 
+    [Theory]
+    [InlineData(null, 0)]
+    [InlineData(" ", 0)]
+    [InlineData("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 1)]
+    public async Task MissingOrMismatchedHash_NeverStartsInstaller(string? hash, int expectedRequests)
+    {
+        var handler = new PackageHandler([1, 2, 3]);
+        using var client = new HttpClient(handler);
+        var installer = new Installer(_ => true);
+        var service = new UpdateService(NullAppLogger.Instance, installer, client);
+
+        Assert.False(await service.DownloadAndApplyUpdateAsync(DownloadUrl, expectedSha256: hash));
+
+        Assert.Null(installer.Request);
+        Assert.Equal(expectedRequests, handler.Requests);
+    }
+
     private sealed class Installer(Func<UpdateInstallRequest, bool> start) : IUpdateInstaller
     {
         internal UpdateInstallRequest? Request { get; private set; }

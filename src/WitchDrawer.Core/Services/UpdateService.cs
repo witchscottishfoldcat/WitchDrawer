@@ -140,6 +140,12 @@ public sealed class UpdateService
                 return false;
             }
 
+            if (string.IsNullOrWhiteSpace(expectedSha256))
+            {
+                _logger.Info("Rejected an update without a published SHA-256.");
+                return false;
+            }
+
             var updateId = Guid.NewGuid().ToString("N");
             tempRoot = Path.Combine(
                 Path.GetTempPath(),
@@ -184,19 +190,12 @@ public sealed class UpdateService
 
             idle.CancelAfter(Timeout.InfiniteTimeSpan);
             cancellationToken.ThrowIfCancellationRequested();
-            if (!string.IsNullOrWhiteSpace(expectedSha256))
+            var actualHash = await ComputeSha256HexAsync(zipPath, deadline.Token).ConfigureAwait(false);
+            if (!string.Equals(actualHash, expectedSha256, StringComparison.OrdinalIgnoreCase))
             {
-                var actualHash = await ComputeSha256HexAsync(zipPath, deadline.Token).ConfigureAwait(false);
-                if (!string.Equals(actualHash, expectedSha256, StringComparison.OrdinalIgnoreCase))
-                {
-                    _logger.Info($"Update hash mismatch. expected={expectedSha256} actual={actualHash}");
-                    TryDeleteDirectory(tempRoot);
-                    return false;
-                }
-            }
-            else
-            {
-                _logger.Info("Update asset has no published SHA-256; continuing with URL allowlist only.");
+                _logger.Info($"Update hash mismatch. expected={expectedSha256} actual={actualHash}");
+                TryDeleteDirectory(tempRoot);
+                return false;
             }
 
             await Task.Run(() =>
@@ -456,6 +455,15 @@ public sealed class UpdateService
 
     private async Task<string?> TryResolveSha256Async(List<GitHubAsset> assets, GitHubAsset packageAsset, CancellationToken cancellationToken)
     {
+        // GitHub computes this digest itself, which also saves a request.
+        const string digestPrefix = "sha256:";
+        if (packageAsset.Digest is { } digest
+            && digest.StartsWith(digestPrefix, StringComparison.OrdinalIgnoreCase)
+            && Sha256HexRegex.IsMatch(digest[digestPrefix.Length..]))
+        {
+            return digest[digestPrefix.Length..].ToLowerInvariant();
+        }
+
         var companion = assets.FirstOrDefault(asset =>
             asset.Name.Equals(packageAsset.Name + ".sha256", StringComparison.OrdinalIgnoreCase)
             || asset.Name.Equals(packageAsset.Name + ".sha256.txt", StringComparison.OrdinalIgnoreCase));
@@ -642,5 +650,8 @@ public sealed class UpdateService
 
         [JsonPropertyName("browser_download_url")]
         public string BrowserDownloadUrl { get; init; } = string.Empty;
+
+        [JsonPropertyName("digest")]
+        public string? Digest { get; init; }
     }
 }

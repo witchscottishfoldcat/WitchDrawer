@@ -8,6 +8,7 @@ namespace WitchDrawer.Core.Tests;
 public sealed class UpdateDownloadCancellationTests
 {
     private const string DownloadUrl = "https://github.com/witchscottishfoldcat/WitchDrawer/releases/download/v99.0.0/update.zip";
+    private static readonly string ExpectedSha256 = new('a', 64);
 
     [Fact]
     public async Task HeadersReceived_BodyStallTimesOutAndCleansPartialPackage()
@@ -17,7 +18,7 @@ public sealed class UpdateDownloadCancellationTests
         var installer = new Installer();
         var logger = new Logger();
         var service = new UpdateService(logger, installer, client, TimeSpan.FromMilliseconds(300), TimeSpan.FromSeconds(10));
-        Assert.False(await service.DownloadAndApplyUpdateAsync(DownloadUrl).WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.False(await service.DownloadAndApplyUpdateAsync(DownloadUrl, expectedSha256: ExpectedSha256).WaitAsync(TimeSpan.FromSeconds(10)));
         Assert.True(body.ReadStarted.Task.IsCompleted);
         Assert.Equal(0, installer.Calls);
         Assert.Single(logger.Errors);
@@ -33,7 +34,7 @@ public sealed class UpdateDownloadCancellationTests
         var installer = new Installer();
         var logger = new Logger();
         var service = new UpdateService(logger, installer, client);
-        var download = service.DownloadAndApplyUpdateAsync(DownloadUrl, cancellationToken: cancellation.Token);
+        var download = service.DownloadAndApplyUpdateAsync(DownloadUrl, expectedSha256: ExpectedSha256, cancellationToken: cancellation.Token);
         await body.ReadStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
         cancellation.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download.WaitAsync(TimeSpan.FromSeconds(10)));
@@ -50,7 +51,7 @@ public sealed class UpdateDownloadCancellationTests
         var installer = new Installer();
         var logger = new Logger();
         var service = new UpdateService(logger, installer, client, TimeSpan.FromSeconds(5), TimeSpan.FromMilliseconds(300));
-        Assert.False(await service.DownloadAndApplyUpdateAsync(DownloadUrl).WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.False(await service.DownloadAndApplyUpdateAsync(DownloadUrl, expectedSha256: ExpectedSha256).WaitAsync(TimeSpan.FromSeconds(10)));
         Assert.True(body.Reads > 1);
         Assert.Equal(0, installer.Calls);
         AssertCleaned(logger);
@@ -66,7 +67,7 @@ public sealed class UpdateDownloadCancellationTests
         cancellation.Cancel();
         var service = new UpdateService(NullAppLogger.Instance, new Installer(), client);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            service.DownloadAndApplyUpdateAsync(DownloadUrl, cancellationToken: cancellation.Token));
+            service.DownloadAndApplyUpdateAsync(DownloadUrl, expectedSha256: ExpectedSha256, cancellationToken: cancellation.Token));
         Assert.Equal(0, handler.Calls);
     }
 

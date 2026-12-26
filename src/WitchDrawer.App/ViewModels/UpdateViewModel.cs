@@ -134,6 +134,13 @@ public sealed class UpdateViewModel : LocalizedObservableObject
     {
         try
         {
+            if (string.IsNullOrWhiteSpace(result.ExpectedSha256))
+            {
+                UpdateStatusText = Strings.Get("UpdateCannotBeVerified");
+                StatusText = UpdateStatusText;
+                return;
+            }
+
             UpdateStatusText = Strings.Get("DownloadingUpdate");
 
             var progress = new Progress<int>(percent =>

@@ -130,6 +130,41 @@ public sealed class UpdateCheckTests
             ReleaseNotesFormatter.Format([(new Version(1, 0), new string('a', 9000))]).Length);
     }
 
+    [Theory]
+    [InlineData("sha256:", true)]
+    [InlineData("md5:", false)]
+    public async Task CheckForUpdateAsync_UsesValidGitHubDigestWithoutDownloadingTheSidecar(string prefix, bool accepted)
+    {
+        var digest = new string('A', 64);
+        const string url = "https://github.com/witchscottishfoldcat/WitchDrawer/releases/download/v1.4.0/WitchDrawer-win-x64.zip";
+        var body = JsonSerializer.Serialize(new
+        {
+            tag_name = "v1.4.0",
+            assets = new object[]
+            {
+                new { name = "WitchDrawer-win-x64.zip", browser_download_url = url, digest = prefix + digest },
+                new { name = "WitchDrawer-win-x64.zip.sha256", browser_download_url = url + ".sha256" }
+            }
+        });
+        var sidecarRequests = 0;
+        using var client = new HttpClient(new ResponseHandler((request, _) =>
+        {
+            var isSidecar = request.RequestUri!.AbsolutePath.EndsWith(".sha256", StringComparison.Ordinal);
+            if (isSidecar) sidecarRequests++;
+            return Task.FromResult(new HttpResponseMessage(isSidecar ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.OK)
+            {
+                Content = new StringContent(request.RequestUri.AbsolutePath.EndsWith("/latest", StringComparison.Ordinal) ? body : "[]")
+            });
+        }));
+        var service = new UpdateService(NullAppLogger.Instance, httpClient: client);
+
+        var result = await service.CheckForUpdateAsync(CurrentVersion);
+
+        Assert.True(result.HasUpdate);
+        Assert.Equal(accepted ? digest.ToLowerInvariant() : null, result.ExpectedSha256);
+        Assert.Equal(accepted ? 0 : 1, sidecarRequests);
+    }
+
     private static HttpClient CreateReleaseClient(string latestTag, string latestBody,
         HttpStatusCode listStatus, string list) =>
         new(new ResponseHandler((request, _) =>

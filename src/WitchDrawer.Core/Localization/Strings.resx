@@ -703,6 +703,9 @@ The saved layout in this slot cannot be recovered.</value>
   <data name="UpdateDownloadFailed" xml:space="preserve">
     <value>Update download failed</value>
   </data>
+  <data name="UpdateCannotBeVerified" xml:space="preserve">
+    <value>Could not get the checksum for this update, so it was not installed. Try again later.</value>
+  </data>
   <data name="UpdateReadyQuitWitchDrawerToFinishUpdating" xml:space="preserve">
     <value>Update ready. Quit WitchDrawer to finish updating.</value>
   </data>
