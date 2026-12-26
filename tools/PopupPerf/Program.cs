@@ -61,7 +61,7 @@ internal static class Program
         var now = DateTimeOffset.UtcNow;
         var box = new Box(Guid.NewGuid(), "Popup performance probe", BoxType.Drawer, null, 0, now, now);
         var viewModel = new DesktopBoxViewModel(box, new DrawerService(paths, repository),
-            new TodoService(repository), new NoOpLauncher(), NullAppLogger.Instance, BoxVisualStyle.Modern);
+            new TodoService(repository), new NoOpLauncher(), new NoOpNotifier(), NullAppLogger.Instance, BoxVisualStyle.Modern);
         for (var index = 0; index < 45; index++)
         {
             viewModel.Items.Add(new DrawerItemViewModel(new DrawerItem(Guid.NewGuid(), box.Id,
@@ -155,5 +155,12 @@ internal static class Program
     private sealed class NoOpLauncher : IFileLauncher
     {
         public Task OpenAsync(string path, CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
+
+    private sealed class NoOpNotifier : IShellChangeNotifier
+    {
+        public Task NotifyItemImportedAsync(DrawerItem item, IAppLogger logger) => Task.CompletedTask;
+        public void NotifyCreated(string path, bool isDirectory) { }
+        public void NotifyFolderItemCreated(string itemPath, bool isDirectory) { }
     }
 }
