@@ -76,12 +76,16 @@ public partial class DesktopBoxWindow
     }
 
     // A single left-button drag handles every case based on where it is released:
+    //   - dropped on an application icon center -> open without transferring the item
     //   - dropped on the same box  -> rearrange
     //   - dropped on another box   -> move into that box
     //   - dropped outside the app  -> move out to the desktop
     private async Task RunItemDragAsync(DrawerItemViewModel drawerItem, UIElement dragSource)
     {
-        var payload = DesktopBoxDragPayload.Create(drawerItem.Id, ViewModel.BoxId);
+        var payload = new DesktopBoxDragPayload(Guid.NewGuid(), drawerItem.Id, ViewModel.BoxId)
+        {
+            FileToOpen = ApplicationIconDrop.GetSourcePath(drawerItem.Model)
+        };
         var data = new DataObject();
         data.SetData(InternalDrawerItemDragFormat, payload, autoConvert: false);
         // Existence and safety checks belong to the background Core operation.
@@ -134,7 +138,9 @@ public partial class DesktopBoxWindow
         {
             try
             {
-                DragDrop.DoDragDrop(dragSource, data, DragDropEffects.Move);
+                var allowed = DragDropEffects.Move;
+                if (payload.FileToOpen is not null) allowed |= DragDropEffects.Copy;
+                DragDrop.DoDragDrop(dragSource, data, allowed);
             }
             finally
             {
@@ -230,7 +236,7 @@ public partial class DesktopBoxWindow
         Mouse.SetCursor(null);
     }
 
-    private static bool TryGetInternalDragPayload(IDataObject data, out DesktopBoxDragPayload payload)
+    internal static bool TryGetInternalDragPayload(IDataObject data, out DesktopBoxDragPayload payload)
     {
         payload = null!;
         var rawPayload = data.GetData(InternalDrawerItemDragFormat);

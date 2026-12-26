@@ -21,6 +21,15 @@ public partial class DesktopBoxWindow
             FileMoveNotice.Visibility = Visibility.Collapsed;
     }
 
+    private void OnDrawerPopupDrag(object sender, DragEventArgs e)
+    {
+        // The secondary popup owns a separate HWND and has no grid drop slots.
+        CancelPendingDragLeaveReset();
+        if (!ViewModel.IsBusy && _applicationDrop.TryHandle(e, e.RoutedEvent == DragDrop.PreviewDropEvent)) return;
+        e.Handled = true;
+        e.Effects = DragDropEffects.None;
+    }
+
     private void OnPreviewDragOver(object sender, DragEventArgs e)
     {
         // 紧跟 DragLeave 的 DragOver 说明只是 resize churn：取消待执行的复位。
@@ -40,9 +49,18 @@ public partial class DesktopBoxWindow
 
         if (ViewModel.IsTodoBox || ViewModel.IsBusy)
         {
+            _applicationDrop.Reset();
             ViewModel.IsDragOver = false;
             e.Effects = DragDropEffects.None;
             e.Handled = true;
+            return;
+        }
+
+        if (_applicationDrop.TryHandle(e, drop: false))
+        {
+            ViewModel.HideDragPreview();
+            HideMappingListDropIndicator();
+            ViewModel.IsDragOver = false;
             return;
         }
 
@@ -156,6 +174,8 @@ public partial class DesktopBoxWindow
         e.Handled = true;
         try
         {
+            if (_applicationDrop.TryHandle(e, drop: true)) return;
+
             if (e.Data.GetDataPresent(InternalDrawerItemDragFormat))
             {
                 if (TryGetInternalDragPayload(e.Data, out var payload))
@@ -437,6 +457,7 @@ public partial class DesktopBoxWindow
 
     private void ResetDragVisualState()
     {
+        _applicationDrop.Reset();
         // 立即复位（落放/拖拽结束/全局清理）：任何延迟复位都取消。
         CancelPendingDragLeaveReset();
         ViewModel.HideDragPreview();

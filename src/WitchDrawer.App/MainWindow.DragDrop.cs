@@ -17,6 +17,8 @@ public partial class MainWindow
             return;
         }
 
+        if (_applicationDrop.TryHandle(e, drop: false)) return;
+
         if (e.Data.GetDataPresent(InternalDrawerItemDragFormat))
         {
             e.Effects = DragDropEffects.None;
@@ -39,6 +41,8 @@ public partial class MainWindow
 
     private async void OnFilesDropped(object sender, DragEventArgs e)
     {
+        if (_applicationDrop.TryHandle(e, drop: true)) return;
+
         if (e.Data.GetDataPresent(InternalDrawerItemDragFormat))
         {
             e.Handled = true;

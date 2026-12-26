@@ -20,7 +20,7 @@ namespace WitchDrawer.App.Views;
 
 public partial class DesktopBoxWindow : Window
 {
-    private const string InternalDrawerItemDragFormat = "WitchDrawer.DesktopBoxItem";
+    internal const string InternalDrawerItemDragFormat = "WitchDrawer.DesktopBoxItem";
     private const double DrawerPopupGap = 8;
     private const double DrawerPopupCollisionPadding = 4;
 
@@ -29,6 +29,7 @@ public partial class DesktopBoxWindow : Window
     private bool _forceClose;
     private readonly BoxSelectionController _selection = new();
     private readonly DragOperationGate _itemDragGate = new();
+    private readonly ApplicationIconDrop _applicationDrop;
     private readonly DrawerItemContextMenuCoordinator _itemContextMenu;
     private readonly DrawerPopupAnimation _drawerPopupAnimation;
     private Func<Guid, Task>? _positionChangedCallback;
@@ -67,6 +68,15 @@ public partial class DesktopBoxWindow : Window
 
         public Guid SourceBoxId { get; } = sourceBoxId;
 
+        public string? FileToOpen { get; init; }
+
+        public void ConsumeForOpen()
+        {
+            // Synchronously claim the gesture even if Shell later rejects it.
+            WasDroppedInsideWitchDrawer = true;
+            CompleteDrop(false); // No item moved, so keep the source selection.
+        }
+
         public Guid? TargetBoxId { get; set; }
 
         public bool WasDroppedInsideWitchDrawer { get; set; }
@@ -86,6 +96,7 @@ public partial class DesktopBoxWindow : Window
 
     public DesktopBoxWindow(DesktopBoxViewModel viewModel)
     {
+        _applicationDrop = new ApplicationIconDrop(viewModel.Logger, ShowFileMoveNotice);
         _itemContextMenu = new DrawerItemContextMenuCoordinator(viewModel, ownerVisible: () => IsVisible);
         _hover = CreateHoverController(viewModel);
         DataContext = viewModel;
@@ -150,6 +161,7 @@ public partial class DesktopBoxWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        _applicationDrop.Reset();
         ViewModel.FileMoveFailed -= ShowFileMoveNotice;
         StopDisplayLayoutRecovery();
         CancelHoverRollUpTimers();

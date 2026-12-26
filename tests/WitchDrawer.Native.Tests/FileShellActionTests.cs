@@ -24,15 +24,17 @@ public sealed class FileShellActionTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ShortcutTarget_ResolvesFileOrFolderWithoutLaunching(bool directory)
+    [InlineData(false, "target")]
+    [InlineData(true, "target")]
+    [InlineData(true, "folder.exe")]
+    [InlineData(false, "application.EXE")]
+    public async Task ShortcutTarget_ResolvesFileOrFolderWithoutLaunching(bool directory, string name)
     {
         var root = Path.Combine(Path.GetTempPath(), "WitchDrawer.ShortcutTargets", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         try
         {
-            var target = Path.Combine(root, "target");
+            var target = Path.Combine(root, name);
             if (directory) Directory.CreateDirectory(target); else File.WriteAllText(target, "payload");
             var shortcut = Path.Combine(root, "shortcut.lnk");
             await StaShellWorker.RunAsync(() =>
@@ -53,10 +55,39 @@ public sealed class FileShellActionTests
                 return true;
             });
             Assert.Equal(target, await WindowsFileShellActions.GetShortcutTargetAsync(shortcut));
+            var isApplication = !directory && name.EndsWith(".EXE", StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(isApplication ? target : null, await ApplicationFileDrop.ResolveAsync(shortcut));
+            using (File.Open(shortcut, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                await Assert.ThrowsAnyAsync<IOException>(() => ApplicationFileDrop.ResolveAsync(shortcut));
+            }
             Assert.True(File.Exists(shortcut));
             if (!directory) Assert.Equal("payload", File.ReadAllText(target));
+            if (isApplication)
+            {
+                File.Delete(target);
+                await Assert.ThrowsAsync<FileNotFoundException>(() => ApplicationFileDrop.ResolveAsync(shortcut));
+            }
+            var source = Path.Combine(root, "source.txt");
+            File.WriteAllText(source, "original");
+            Assert.False(await ApplicationFileDrop.OpenAsync(shortcut, target, [source], 0, 0));
+            Assert.Equal("original", File.ReadAllText(source));
+            if (directory) Assert.Empty(Directory.GetFileSystemEntries(target));
         }
         finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task ApplicationDropRejectsStaleTargetsAndMissingInputsBeforeCallingShell()
+    {
+        var exe = Environment.ProcessPath!;
+        var file = typeof(FileShellActionTests).Assembly.Location;
+        Assert.Equal(exe, await ApplicationFileDrop.ResolveAsync(exe));
+        Assert.Null(await ApplicationFileDrop.ResolveAsync(file));
+        Assert.False(await ApplicationFileDrop.OpenAsync(exe, exe, [], 0, 0));
+        Assert.False(await ApplicationFileDrop.OpenAsync(exe, exe, [exe], 0, 0));
+        Assert.False(await ApplicationFileDrop.OpenAsync(exe, exe, [file, file + ".missing"], 0, 0));
+        Assert.False(await ApplicationFileDrop.OpenAsync(exe, exe + ".changed", [file], 0, 0));
     }
 
     [Fact]

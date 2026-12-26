@@ -11,7 +11,8 @@
                 <ColumnDefinition Width="{Binding DataContext.LayoutSettings.MappingListIconColumnWidth, RelativeSource={RelativeSource AncestorType={x:Type ListBox}}}" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
-            <Grid Width="{Binding DataContext.LayoutSettings.MappingListIconFrameSize, RelativeSource={RelativeSource AncestorType={x:Type ListBox}}}"
+            <Grid x:Name="IconBorder" Background="Transparent"
+                  Width="{Binding DataContext.LayoutSettings.MappingListIconFrameSize, RelativeSource={RelativeSource AncestorType={x:Type ListBox}}}"
                   Height="{Binding DataContext.LayoutSettings.MappingListIconFrameSize, RelativeSource={RelativeSource AncestorType={x:Type ListBox}}}"
                   HorizontalAlignment="Center"
                   VerticalAlignment="Center">

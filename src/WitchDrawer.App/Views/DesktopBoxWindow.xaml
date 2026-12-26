@@ -639,6 +639,10 @@
                    Opened="OnDrawerSecondaryPopupOpened"
                    Closed="OnDrawerSecondaryPopupClosed">
                 <Border x:Name="DrawerSecondaryPopupRoot"
+                        AllowDrop="True"
+                        PreviewDragOver="OnDrawerPopupDrag"
+                        PreviewDrop="OnDrawerPopupDrag"
+                        PreviewDragLeave="OnPreviewDragLeave"
                         MouseRightButtonUp="OnBoxMouseRightButtonUp"
                         Width="{Binding DrawerSecondaryPanelWidth}"
                         Height="{Binding DrawerSecondaryPanelHeight}"
@@ -726,7 +730,7 @@
                                                 PreviewMouseRightButtonUp="OnDrawerSecondaryIconMouseRightButtonUp">
                                             <StackPanel HorizontalAlignment="Center"
                                                         VerticalAlignment="Center">
-                                                <Border Width="{Binding DataContext.LayoutSettings.DrawerPrimaryIconFrameSize, RelativeSource={RelativeSource AncestorType={x:Type ItemsControl}}}"
+                                                <Border x:Name="IconBorder" Width="{Binding DataContext.LayoutSettings.DrawerPrimaryIconFrameSize, RelativeSource={RelativeSource AncestorType={x:Type ItemsControl}}}"
                                                         Height="{Binding DataContext.LayoutSettings.DrawerPrimaryIconFrameSize, RelativeSource={RelativeSource AncestorType={x:Type ItemsControl}}}"
                                                         CornerRadius="{Binding DataContext.LayoutSettings.IconCornerRadius, RelativeSource={RelativeSource AncestorType={x:Type ItemsControl}}}"
                                                         Background="{DynamicResource DesktopIconFrameBrush}"
@@ -816,7 +820,7 @@
                                              Visibility="{Binding HasItem, Converter={StaticResource BooleanToVisibilityConverter}}">
                                         <StackPanel HorizontalAlignment="Center"
                                                     VerticalAlignment="Center">
-                                            <Border Width="{Binding DataContext.LayoutSettings.DrawerPrimaryIconFrameSize, RelativeSource={RelativeSource AncestorType=Window}}"
+                                            <Border x:Name="IconBorder" Width="{Binding DataContext.LayoutSettings.DrawerPrimaryIconFrameSize, RelativeSource={RelativeSource AncestorType=Window}}"
                                                     Height="{Binding DataContext.LayoutSettings.DrawerPrimaryIconFrameSize, RelativeSource={RelativeSource AncestorType=Window}}"
                                                     CornerRadius="{Binding DataContext.LayoutSettings.IconCornerRadius, RelativeSource={RelativeSource AncestorType=Window}}"
                                                     Background="{DynamicResource DesktopIconFrameBrush}"

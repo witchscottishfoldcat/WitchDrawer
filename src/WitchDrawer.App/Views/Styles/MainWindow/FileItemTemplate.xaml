@@ -13,7 +13,7 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
-            <Border Width="32"
+            <Border x:Name="IconBorder" Width="32"
                     Height="32"
                     CornerRadius="9"
                     Background="{DynamicResource GlassInnerBrush}"

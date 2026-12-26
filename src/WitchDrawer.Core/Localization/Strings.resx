@@ -1864,4 +1864,13 @@ This plugin runs with WitchDrawer's process permissions. These declarations do n
   <data name="ArchiveSummary" xml:space="preserve">
     <value>Tasks {0}   ·   Days with archives {1}   ·   Boxes {2}   ·   Daily high {3}</value>
   </data>
+  <data name="DropOpenWith" xml:space="preserve">
+    <value>Open with {0}</value>
+  </data>
+  <data name="DropNotConfirmed" xml:space="preserve">
+    <value>Drop canceled. Check the target and wait for the preview before releasing.</value>
+  </data>
+  <data name="DropOpenFailed" xml:space="preserve">
+    <value>Could not open the selected files with {0}.</value>
+  </data>
 </root>

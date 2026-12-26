@@ -1865,4 +1865,13 @@
   <data name="ArchiveSummary" xml:space="preserve">
     <value>共 {0} 项　·　{1} 天有归档　·　来自 {2} 个盒子　·　单日最多 {3} 项</value>
   </data>
+  <data name="DropOpenWith" xml:space="preserve">
+    <value>使用 {0} 打开</value>
+  </data>
+  <data name="DropNotConfirmed" xml:space="preserve">
+    <value>已取消拖放。请检查目标，等预览出现后再松手。</value>
+  </data>
+  <data name="DropOpenFailed" xml:space="preserve">
+    <value>无法使用 {0} 打开所选文件。</value>
+  </data>
 </root>

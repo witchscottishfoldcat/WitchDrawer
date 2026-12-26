@@ -27,6 +27,7 @@ public partial class MainWindow : Window
     private readonly Func<QuickPanelWindow> _quickPanelFactory;
     private QuickPanelWindow? _quickPanel;
     private readonly IAppLogger _logger;
+    private readonly ApplicationIconDrop _applicationDrop;
     private readonly QuickPanelHotKeySettingsStore _hotKeySettings;
     private QuickPanelHotKey _quickPanelHotKey = QuickPanelHotKey.Default;
     private NativeHotKey? _hotKey;
@@ -68,6 +69,8 @@ public partial class MainWindow : Window
         DataContext = viewModel;
         _quickPanelFactory = quickPanelFactory;
         _logger = logger;
+        _applicationDrop = new ApplicationIconDrop(logger, viewModel.ReportStatus);
+        PreviewDragLeave += (_, _) => _applicationDrop.Reset();
         _hotKeySettings = hotKeySettings;
         if (!silentStart) InitializeCenter();
 
