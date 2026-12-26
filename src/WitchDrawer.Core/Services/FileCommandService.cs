@@ -45,6 +45,8 @@ internal sealed class FileCommandService(
                     || (item.ItemKind == ItemKind.Directory && PathSafety.IsSameOrDescendant(fullSource, item.StoredPath))))
                 ?? throw new InvalidOperationException(Strings.Get("BoxFoldersAndInternalRecoveryFilesCannotBeCopied"));
             _storage.ValidateItem(sourceItem.BoxId, fullSource);
+            if (items.Any(item => item.Id != sourceItem.Id && PathSafety.PathsEqual(item.StoredPath, sourceItem.StoredPath)))
+                throw new InvalidOperationException(Strings.Get("DuplicateStoredPath"));
             if (string.IsNullOrWhiteSpace(sourceItem.SourcePath))
                 throw new InvalidOperationException(Strings.Get("TheSourceLocationIsUnavailableTheOriginalLocationCannot"));
             originalPath = PathSafety.PathsEqual(sourceItem.StoredPath, fullSource)
@@ -65,7 +67,8 @@ internal sealed class FileCommandService(
 
         var storage = _storage.EnsureDirectory(box);
         var name = Path.GetFileName(fullSource.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-        var target = FileNameService.GetUniqueDestinationPath(storage, name, isDirectory, FileOperationCoordinator.GetPendingTargetPaths(pending));
+        var reserved = await _operations.GetReservedStoragePathsAsync(boxId, pending, cancellationToken);
+        var target = FileNameService.GetUniqueDestinationPath(storage, name, isDirectory, reserved);
         PathSafety.EnsureChildPath(storage, target);
         var now = DateTimeOffset.UtcNow;
         var item = new DrawerItem(Guid.NewGuid(), boxId, Path.GetFileName(target),
@@ -112,7 +115,7 @@ internal sealed class FileCommandService(
         _storage.ValidateItem(item.BoxId, source);
         var parent = Path.GetDirectoryName(source)!;
         var target = Path.Combine(parent, newName);
-        var reserved = FileOperationCoordinator.GetPendingTargetPaths(pending);
+        var reserved = await _operations.GetReservedStoragePathsAsync(boxId, pending, cancellationToken, item);
         var caseOnly = PathSafety.PathsEqual(source, target) && !reserved.Contains(PathSafety.GetComparisonPath(target));
         if (!caseOnly)
             target = FileNameService.GetUniqueDestinationPath(parent, newName, item.ItemKind == ItemKind.Directory, reserved);

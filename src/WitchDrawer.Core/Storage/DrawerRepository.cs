@@ -2,6 +2,7 @@ using WitchDrawer.Core.Localization;
 using Microsoft.Data.Sqlite;
 using WitchDrawer.Core.Logging;
 using WitchDrawer.Core.Models;
+using WitchDrawer.Core.Services;
 using static WitchDrawer.Core.Storage.StorageRecords;
 
 namespace WitchDrawer.Core.Storage;
@@ -243,6 +244,8 @@ public sealed class DrawerRepository
                 using var target = new SqliteConnection(targetBuilder.ToString());
                 target.Open();
                 source.BackupDatabase(target);
+                if (migrationTargetDirectory is not null)
+                    RebaseStoredPaths(target, migrationTargetDirectory);
             }, cancellationToken);
             if (migrationTargetDirectory is not null)
             {
@@ -268,6 +271,34 @@ public sealed class DrawerRepository
                 _migrationWriteLockHeld = false;
             }
         }
+    }
+
+    private void RebaseStoredPaths(SqliteConnection snapshot, string targetRoot)
+    {
+        // Only migration knows both trusted roots. Startup repair cannot infer
+        // ownership from a missing filename, and the original database must stay intact.
+        var oldBoxes = new AppPaths(Path.GetDirectoryName(Path.GetFullPath(_databasePath))!).BoxesDirectory;
+        var newBoxes = new AppPaths(targetRoot).BoxesDirectory;
+        snapshot.CreateFunction<string, string, string>("rebase_storage", (boxId, path) =>
+        {
+            var folder = Guid.Parse(boxId).ToString("N");
+            var name = Path.GetFileName(path);
+            if (!Path.IsPathFullyQualified(path) || name is "" or "." or ".."
+                || !PathSafety.PathsEqual(Path.GetDirectoryName(path), Path.Combine(oldBoxes, folder)))
+                return path;
+            return Path.Combine(newBoxes, folder, name);
+        });
+        using var command = snapshot.CreateCommand();
+        command.CommandText = """
+            UPDATE Items SET StoredPath = rebase_storage(BoxId, StoredPath)
+            WHERE StoredPath IS NOT NULL AND BoxId IN (
+                SELECT Id FROM Boxes WHERE Type IN ($normal, $pixel, $drawer)
+            );
+            """;
+        command.Parameters.AddWithValue("$normal", (int)BoxType.Normal);
+        command.Parameters.AddWithValue("$pixel", (int)BoxType.Pixel);
+        command.Parameters.AddWithValue("$drawer", (int)BoxType.Drawer);
+        command.ExecuteNonQuery();
     }
 
     private static async Task<long> ReadDataVersionAsync(

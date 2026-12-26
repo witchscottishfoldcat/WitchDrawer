@@ -781,6 +781,72 @@ public sealed class DataStorageMigrationServiceTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MigrationLock_PreservesExistingSiblingEvenOnFailure(bool nonempty)
+    {
+        var root = CreateTempDirectory();
+        try
+        {
+            var paths = new AppPaths(Path.Combine(root, "source"));
+            var repo = new DrawerRepository(paths.DatabasePath);
+            await new DrawerService(paths, repo).InitializeAsync();
+            var migration = new DataStorageMigrationService(paths, repo, new(Path.Combine(root, "config.json")));
+            var target = Directory.CreateDirectory(Path.Combine(root, "target")).FullName;
+            var sibling = target + ".migration.lock";
+            File.WriteAllText(sibling, "pre-existing data");
+            if (nonempty)
+            {
+                File.WriteAllText(Path.Combine(target, "existing.txt"), "keep");
+                await Assert.ThrowsAsync<InvalidOperationException>(() => migration.MigrateAsync(target));
+            }
+            else await migration.MigrateAsync(target);
+            Assert.Equal("pre-existing data", File.ReadAllText(sibling));
+        }
+        finally { DeleteDirectory(root); }
+    }
+
+    [Fact]
+    public async Task MigrationMissingFiles_RebasesOnlyOwnedPathsAndAllowsRecordAndBoxDeletion()
+    {
+        var root = CreateTempDirectory();
+        try
+        {
+            var paths = new AppPaths(Path.Combine(root, "source"));
+            var repo = new DrawerRepository(paths.DatabasePath);
+            var service = new DrawerService(paths, repo);
+            await service.InitializeAsync();
+            var box = await service.CreateBoxAsync("files", BoxType.Normal);
+            var missing = new List<DrawerItem>();
+            foreach (var name in new[] { "a", "b" })
+            {
+                var source = Path.Combine(root, name);
+                File.WriteAllText(source, name);
+                var item = await service.ImportPathAsync(box.Id, source);
+                File.Move(item.StoredPath!, source);
+                missing.Add(item);
+            }
+            var other = await service.CreateBoxAsync("unrelated", BoxType.Normal);
+            var outside = missing[0] with { Id = Guid.NewGuid(), BoxId = other.Id };
+            await repo.AddItemAsync(outside);
+            var migration = new DataStorageMigrationService(paths, repo, new(Path.Combine(root, "config.json")));
+            var migrated = await migration.MigrateAsync(Path.Combine(root, "target"));
+            var newRepo = new DrawerRepository(migrated.DatabasePath);
+            var reopened = new DrawerService(migrated, newRepo);
+            await reopened.InitializeAsync();
+
+            Assert.Equal(outside.StoredPath, (await newRepo.GetItemAsync(outside.Id))!.StoredPath);
+            Assert.Equal(missing[0].StoredPath, (await repo.GetItemAsync(missing[0].Id))!.StoredPath);
+            Assert.True((await reopened.DeleteItemAsync(missing[0].Id)).RemovedMissingRecord);
+            var deleted = await reopened.DeleteBoxAsync(box.Id);
+            Assert.True(deleted.BoxRemoved);
+            Assert.Equal(1, deleted.MissingCount);
+            Assert.All(missing, item => Assert.Equal(item.DisplayName, File.ReadAllText(item.SourcePath!)));
+        }
+        finally { DeleteDirectory(root); }
+    }
+
     private static async Task<DataStorageMigrationService> CreateMigrationAsync(string sourceRoot)
     {
         var paths = new AppPaths(sourceRoot);

@@ -138,6 +138,22 @@ internal sealed class ItemRepository(Func<SqliteConnection> createConnection)
             || reader.GetString(11).Contains(query, comparison);
     }
 
+    internal async IAsyncEnumerable<string> ReadStoredPathsAsync(Guid boxId, Guid? exceptItemId,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token)
+    {
+        await using var connection = createConnection();
+        await connection.OpenAsync(token);
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT StoredPath FROM Items
+            WHERE BoxId = $boxId AND StoredPath IS NOT NULL AND ($except IS NULL OR Id <> $except);
+            """;
+        command.Parameters.AddWithValue("$boxId", boxId.ToString());
+        command.Parameters.AddWithValue("$except", (object?)exceptItemId?.ToString() ?? DBNull.Value);
+        await using var reader = await command.ExecuteReaderAsync(token);
+        while (await reader.ReadAsync(token)) yield return reader.GetString(0);
+    }
+
     public async Task<DrawerItem?> GetItemAsync(Guid itemId, CancellationToken cancellationToken = default)
     {
         await using var connection = createConnection();
@@ -159,11 +175,14 @@ internal sealed class ItemRepository(Func<SqliteConnection> createConnection)
     public Task AddItemAsync(DrawerItem item, CancellationToken cancellationToken = default)
         => AddItemsAsync([item], cancellationToken);
 
-    internal async Task AddItemsAsync(IReadOnlyList<DrawerItem> items, CancellationToken cancellationToken)
+    internal async Task AddItemsAsync(IReadOnlyList<DrawerItem> items, CancellationToken cancellationToken,
+        IReadOnlyDictionary<Guid, (int GridColumn, int GridRow)>? shifts = null)
     {
         await using var connection = createConnection();
         await connection.OpenAsync(cancellationToken);
-        using var transaction = items.Count > 1 ? connection.BeginTransaction() : null;
+        using var transaction = items.Count > 1 || shifts is { Count: > 0 } ? connection.BeginTransaction() : null;
+        if (shifts is { Count: > 0 })
+            await UpdatePositionsAsync(connection, transaction!, shifts, items[0].BoxId, cancellationToken);
         foreach (var item in items)
             await InsertItemAsync(connection, transaction, item, cancellationToken);
         transaction?.Commit();
@@ -263,10 +282,17 @@ internal sealed class ItemRepository(Func<SqliteConnection> createConnection)
 
         await using var connection = createConnection();
         await connection.OpenAsync(cancellationToken);
-        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        using var transaction = connection.BeginTransaction();
+        await UpdatePositionsAsync(connection, transaction, positions, expectedBoxId, cancellationToken);
+        transaction.Commit();
+    }
 
-        var command = connection.CreateCommand();
-        command.Transaction = (SqliteTransaction)transaction;
+    private static async Task UpdatePositionsAsync(SqliteConnection connection, SqliteTransaction transaction,
+        IReadOnlyDictionary<Guid, (int GridColumn, int GridRow)> positions, Guid? expectedBoxId,
+        CancellationToken cancellationToken)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText =
             """
             UPDATE Items
@@ -292,8 +318,6 @@ internal sealed class ItemRepository(Func<SqliteConnection> createConnection)
                 throw new InvalidOperationException(Strings.Get("TheFileMovedToAnotherBoxRefreshAndTry"));
             }
         }
-
-        await transaction.CommitAsync(cancellationToken);
     }
 
     public async Task MoveItemToBoxAsync(
@@ -305,12 +329,17 @@ internal sealed class ItemRepository(Func<SqliteConnection> createConnection)
         int sortOrder,
         int? gridColumn,
         int? gridRow,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IReadOnlyDictionary<Guid, (int GridColumn, int GridRow)>? shifts = null)
     {
         await using var connection = createConnection();
         await connection.OpenAsync(cancellationToken);
+        using var transaction = shifts is { Count: > 0 } ? connection.BeginTransaction() : null;
+        if (transaction is not null)
+            await UpdatePositionsAsync(connection, transaction, shifts!, targetBoxId, cancellationToken);
 
-        var command = connection.CreateCommand();
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText =
             """
             UPDATE Items
@@ -338,6 +367,7 @@ internal sealed class ItemRepository(Func<SqliteConnection> createConnection)
         {
             throw new InvalidOperationException("Item does not exist.");
         }
+        transaction?.Commit();
     }
 
     public async Task RemoveItemAsync(Guid itemId, CancellationToken cancellationToken = default)

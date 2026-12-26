@@ -85,6 +85,33 @@ internal sealed partial class FileOperationCoordinator(
         => operations.Select(operation => PathSafety.GetComparisonPath(operation.TargetPath))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+    // A missing file still belongs to its record. Only the item being renamed
+    // can reuse its own path, and only when no other row also claims it.
+    internal async Task<HashSet<string>> GetReservedStoragePathsAsync(
+        Guid boxId, IEnumerable<PendingFileOperation> pending, CancellationToken token, DrawerItem? renaming = null)
+    {
+        var reserved = GetPendingTargetPaths(pending);
+        var source = renaming is null ? null : PathSafety.GetComparisonPath(renaming.StoredPath!);
+        await foreach (var path in itemsRepo.ReadStoredPathsAsync(boxId, renaming?.Id, token))
+        {
+            var normalized = PathSafety.GetComparisonPath(path);
+            if (string.Equals(normalized, source, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException(Strings.Get("DuplicateStoredPath"));
+            reserved.Add(normalized);
+        }
+        return reserved;
+    }
+
+    internal async Task EnsureSingleOwnerAsync(DrawerItem item, CancellationToken token)
+    {
+        var source = PathSafety.GetComparisonPath(item.StoredPath!);
+        await foreach (var path in itemsRepo.ReadStoredPathsAsync(item.BoxId, item.Id, token))
+        {
+            if (string.Equals(PathSafety.GetComparisonPath(path), source, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException(Strings.Get("DuplicateStoredPath"));
+        }
+    }
+
     internal async Task<PendingFileOperation> ExecuteJournaledOperationAsync(
         PendingFileOperation operation,
         CancellationToken cancellationToken,
@@ -97,7 +124,9 @@ internal sealed partial class FileOperationCoordinator(
         if (operation.ResultItem is { } destination)
             _storage.ValidateItem(destination.BoxId, operation.TargetPath);
         var pending = await journalRepo.GetPendingFileOperationsAsync(cancellationToken);
-        var reserved = GetPendingTargetPaths(pending);
+        var reserved = operation.ResultItem is { } targetItem
+            ? await GetReservedStoragePathsAsync(targetItem.BoxId, pending, cancellationToken)
+            : GetPendingTargetPaths(pending);
         var target = await Task.Run(() => FileNameService.GetUniqueDestinationPath(
             Path.GetDirectoryName(operation.TargetPath)!, Path.GetFileName(operation.TargetPath),
             operation.IsDirectory, reserved), cancellationToken);

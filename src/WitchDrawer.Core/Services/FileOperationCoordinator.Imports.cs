@@ -5,8 +5,8 @@ namespace WitchDrawer.Core.Services;
 
 internal sealed partial class FileOperationCoordinator
 {
-    internal async Task<FileNameService.Batch> CreateImportNamesAsync(string root, CancellationToken token)
-        => new(root, GetPendingTargetPaths(await journalRepo.GetPendingFileOperationsAsync(token)));
+    internal async Task<FileNameService.Batch> CreateImportNamesAsync(Guid boxId, string root, CancellationToken token)
+        => new(root, await GetReservedStoragePathsAsync(boxId, await journalRepo.GetPendingFileOperationsAsync(token), token));
 
     internal async Task MoveImportsAsync(IReadOnlyList<PendingFileOperation> planned, int capacity,
         List<PendingFileOperation> deferred, List<DrawerItem> imported, CancellationToken token)

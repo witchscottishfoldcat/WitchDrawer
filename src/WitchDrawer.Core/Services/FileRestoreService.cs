@@ -32,6 +32,7 @@ internal sealed class FileRestoreService(
             return ItemDeleteResult.ReferenceRemoved(item.Id, item.DisplayName);
         }
 
+        await _operations.EnsureSingleOwnerAsync(item, cancellationToken);
         return await RestoreAndRemoveStoredItemAsync(item, reservedTargets: null, cancellationToken);
     }
 
@@ -63,6 +64,13 @@ internal sealed class FileRestoreService(
         if (pending.Any(operation => operation.ResultItem?.BoxId == boxId || itemIds.Contains(operation.ItemId)))
         {
             throw new InvalidOperationException(Strings.Get("TheBoxHasPendingFileRecoveryOperationsCompleteRecovery"));
+        }
+        // Check the snapshot once before moving anything, not once per item.
+        var sources = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in items)
+        {
+            if (!string.IsNullOrWhiteSpace(item.StoredPath) && !sources.Add(PathSafety.GetComparisonPath(item.StoredPath)))
+                throw new InvalidOperationException(Strings.Get("DuplicateStoredPath"));
         }
         var reservedTargets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var restoredCount = 0;

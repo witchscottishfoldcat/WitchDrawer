@@ -26,14 +26,14 @@ internal sealed class FileImportService(
     }
 
     public Task<FileImportResult> ImportPathsAsync(Guid boxId, IReadOnlyList<FileImportRequest> requests,
-        int capacity = int.MaxValue, CancellationToken cancellationToken = default)
+        int capacity = int.MaxValue, CancellationToken cancellationToken = default, int? mappingListIndex = null)
     {
         var snapshot = requests.ToArray();
-        return _operations.RunExclusiveAsync(() => ImportBatchAsync(boxId, snapshot, capacity, cancellationToken), cancellationToken);
+        return _operations.RunExclusiveAsync(() => ImportBatchAsync(boxId, snapshot, capacity, cancellationToken, mappingListIndex), cancellationToken);
     }
 
     private async Task<FileImportResult> ImportBatchAsync(Guid boxId, FileImportRequest[] requests,
-        int capacity, CancellationToken cancellationToken)
+        int capacity, CancellationToken cancellationToken, int? mappingListIndex)
     {
         var box = await boxesRepo.GetBoxAsync(boxId, cancellationToken)
             ?? throw new InvalidOperationException("Box does not exist.");
@@ -46,9 +46,12 @@ internal sealed class FileImportService(
         try
         {
             var sortOrder = await itemsRepo.GetNextItemSortOrderAsync(boxId, cancellationToken);
-            const int chunkSize = 32;
+            // Insert a list drop in one transaction, shifting the existing rows only once.
+            const int defaultChunkSize = 32;
+            var chunkSize = box.Type == BoxType.Mapping && mappingListIndex.HasValue
+                ? Math.Max(1, requests.Length) : defaultChunkSize;
             FileNameService.Batch? names = null;
-            var planned = new List<PendingFileOperation>(chunkSize);
+            var planned = new List<PendingFileOperation>(defaultChunkSize);
             var mappings = new List<DrawerItem>(chunkSize);
             for (var offset = 0; offset < requests.Length && failure is null; offset += chunkSize)
             {
@@ -57,7 +60,7 @@ internal sealed class FileImportService(
                 try
                 {
                     if (box.Type != BoxType.Mapping)
-                        names ??= await _operations.CreateImportNamesAsync(_storage.EnsureDirectory(box), cancellationToken);
+                        names ??= await _operations.CreateImportNamesAsync(box.Id, _storage.EnsureDirectory(box), cancellationToken);
                     for (var i = offset; i < Math.Min(requests.Length, offset + chunkSize); i++)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
@@ -88,7 +91,10 @@ internal sealed class FileImportService(
                         await _operations.MoveImportsAsync(planned, capacity, deferred, imported, cancellationToken);
                     if (mappings.Count > 0)
                     {
-                        await itemsRepo.AddItemsAsync(mappings, cancellationToken);
+                        var shifts = mappingListIndex is int index
+                            ? await MappingListLayout.InsertAsync(itemsRepo, box.Id, index, mappings, cancellationToken)
+                            : null;
+                        await itemsRepo.AddItemsAsync(mappings, cancellationToken, shifts);
                         imported.AddRange(mappings);
                     }
                 }

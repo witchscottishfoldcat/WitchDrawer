@@ -37,6 +37,7 @@
   <data name="AllowMove" xml:space="preserve"><value>Allow move</value></data>
   <data name="PublicDesktopMoveWarning" xml:space="preserve"><value>Moving items off the Public Desktop also removes their icons from other users’ desktops.</value></data>
   <data name="BoxStorageMismatch" xml:space="preserve"><value>The box storage location does not match the current data directory. Check your storage settings before retrying.</value></data>
+  <data name="DuplicateStoredPath" xml:space="preserve"><value>Multiple items refer to this stored file. The operation was stopped to protect the file.</value></data>
   <data name="MovePathsChanged" xml:space="preserve"><value>The file or destination changed. Refresh and try again.</value></data>
   <data name="MoveNotCompleted" xml:space="preserve"><value>Move incomplete. Check the file location and permissions for {0}.</value></data>
   <data name="MoveAuthorizationCanceled" xml:space="preserve"><value>Move authorization canceled.</value></data>

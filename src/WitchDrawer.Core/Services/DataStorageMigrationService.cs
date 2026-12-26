@@ -174,13 +174,11 @@ public sealed class DataStorageMigrationService
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                return new FileStream(
-                    lockPath,
-                    FileMode.OpenOrCreate,
-                    FileAccess.ReadWrite,
-                    FileShare.None,
-                    bufferSize: 1,
-                    options: FileOptions.DeleteOnClose | FileOptions.Asynchronous);
+                return OpenMigrationLock(lockPath);
+            }
+            catch (FileNotFoundException)
+            {
+                // The previous owner released the lock between the two opens.
             }
             catch (IOException exception) when ((exception.HResult & 0xFFFF) is 32 or 33)
             {
@@ -188,6 +186,22 @@ public sealed class DataStorageMigrationService
                 // names, missing parents and other permanent I/O failures must surface.
                 await Task.Delay(50, cancellationToken);
             }
+        }
+    }
+
+    private static FileStream OpenMigrationLock(string lockPath)
+    {
+        try
+        {
+            return new FileStream(lockPath, FileMode.CreateNew, FileAccess.ReadWrite,
+                FileShare.None, 1, FileOptions.DeleteOnClose | FileOptions.Asynchronous);
+        }
+        catch (IOException exception) when ((exception.HResult & 0xFFFF) is 80 or 183)
+        {
+            // Only a successful CreateNew grants ownership of cleanup. Never
+            // truncate or delete an existing sibling, even on migration failure.
+            return new FileStream(lockPath, FileMode.Open, FileAccess.Read,
+                FileShare.None, 1, FileOptions.Asynchronous);
         }
     }
 

@@ -37,6 +37,7 @@
   <data name="AllowMove" xml:space="preserve"><value>允许移动</value></data>
   <data name="PublicDesktopMoveWarning" xml:space="preserve"><value>移出公共桌面后，其他用户也将看不到相应的桌面图标。</value></data>
   <data name="BoxStorageMismatch" xml:space="preserve"><value>盒子存储路径与当前数据目录不一致，请检查数据存储设置后重试。</value></data>
+  <data name="DuplicateStoredPath" xml:space="preserve"><value>多条记录指向同一个收纳文件。为保护文件，已停止本次操作。</value></data>
   <data name="MovePathsChanged" xml:space="preserve"><value>文件或目标位置已变化，请刷新后重试。</value></data>
   <data name="MoveNotCompleted" xml:space="preserve"><value>未能完成移动，请检查文件位置和权限：{0}</value></data>
   <data name="MoveAuthorizationCanceled" xml:space="preserve"><value>已取消移动授权。</value></data>

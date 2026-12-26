@@ -37,11 +37,14 @@ internal sealed class FileTransferService(
         int? gridRow = null,
         CancellationToken cancellationToken = default,
         int capacity = int.MaxValue,
-        Guid? expectedBoxId = null)
-        => _operations.RunExclusiveAsync(() => MoveItemToBoxCoreAsync(itemId, targetBoxId, gridColumn, gridRow, cancellationToken, capacity, expectedBoxId), cancellationToken);
+        Guid? expectedBoxId = null,
+        int? mappingListIndex = null)
+        => _operations.RunExclusiveAsync(() => MoveItemToBoxCoreAsync(itemId, targetBoxId, gridColumn, gridRow,
+            cancellationToken, capacity, expectedBoxId, mappingListIndex), cancellationToken);
 
     private async Task MoveItemToBoxCoreAsync(
-        Guid itemId, Guid targetBoxId, int? gridColumn, int? gridRow, CancellationToken cancellationToken, int capacity, Guid? expectedBoxId)
+        Guid itemId, Guid targetBoxId, int? gridColumn, int? gridRow, CancellationToken cancellationToken,
+        int capacity, Guid? expectedBoxId, int? mappingListIndex)
     {
         var item = await itemsRepo.GetItemAsync(itemId, cancellationToken)
             ?? throw new InvalidOperationException("Item does not exist.");
@@ -99,6 +102,7 @@ internal sealed class FileTransferService(
             if (!string.IsNullOrWhiteSpace(item.StoredPath))
             {
                 _storage.ValidateItem(item.BoxId, fullSourcePath);
+                await _operations.EnsureSingleOwnerAsync(item, cancellationToken);
             }
 
             var storageRoot = _storage.EnsureDirectory(targetBox);
@@ -126,6 +130,15 @@ internal sealed class FileTransferService(
             return;
         }
 
+        Dictionary<Guid, (int GridColumn, int GridRow)>? shifts = null;
+        if (mappingListIndex is int index)
+        {
+            var incoming = new[] { item };
+            shifts = await MappingListLayout.InsertAsync(itemsRepo, targetBox.Id, index, incoming, cancellationToken);
+            gridColumn = incoming[0].GridColumn;
+            gridRow = incoming[0].GridRow;
+        }
+
         await itemsRepo.MoveItemToBoxAsync(
             item,
             targetBox.Id,
@@ -135,7 +148,8 @@ internal sealed class FileTransferService(
             targetSortOrder,
             gridColumn,
             gridRow,
-            cancellationToken);
+            cancellationToken,
+            shifts);
         Changes.Publish(sourceBox.Id, targetBox.Id);
     }
 
@@ -164,6 +178,7 @@ internal sealed class FileTransferService(
 
         var sourcePath = PathSafety.GetFullExistingPath(item.StoredPath);
         _storage.ValidateItem(item.BoxId, sourcePath);
+        await _operations.EnsureSingleOwnerAsync(item, cancellationToken);
 
         var fullTargetDirectory = Path.GetFullPath(targetDirectory);
         Directory.CreateDirectory(fullTargetDirectory);

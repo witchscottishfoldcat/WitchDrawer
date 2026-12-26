@@ -247,6 +247,71 @@ public sealed class UnifiedBoxSortTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MappingListInsertion_UsesListIndexForExternalAndCrossBoxDrops(bool crossBox)
+    {
+        var root = CreateTempRoot();
+        try
+        {
+            var (service, repo) = await CreateDrawerServiceAsync(root);
+            var box = await service.CreateBoxAsync("target", BoxType.Mapping);
+            foreach (var (name, column) in new[] { ("a.txt", 0), ("b.txt", 1), ("c.txt", 3) })
+                await service.ImportPathAsync(box.Id, CreateSourceFile(root, name), column, 0);
+            var vm = CreateViewModel(box, service, repo);
+            await vm.LoadAsync();
+            await vm.UseMappingListModeCommand.ExecuteAsync(null);
+            var first = CreateSourceFile(root, "d.txt");
+            string[] expected;
+            if (crossBox)
+            {
+                var source = await service.CreateBoxAsync("source", BoxType.Mapping);
+                var reference = await service.ImportPathAsync(source.Id, first);
+                Assert.True(await vm.DropDrawerItemAsync(reference.Id, 0, 0, source.Id));
+                Assert.Empty(await service.GetItemsAsync(source.Id));
+                expected = ["d.txt", "a.txt", "b.txt", "c.txt"];
+            }
+            else
+            {
+                var second = CreateSourceFile(root, "e.txt");
+                Assert.Equal(2, (await vm.ImportPathsAsync([first, second], 0, 1)).Count);
+                Assert.True(File.Exists(second));
+                expected = ["a.txt", "d.txt", "e.txt", "b.txt", "c.txt"];
+            }
+            Assert.True(File.Exists(first));
+            Assert.Equal(expected, vm.Items.Select(item => item.DisplayName));
+            var persisted = await service.GetItemsAsync(box.Id);
+            Assert.Equal(expected, persisted.Select(item => item.DisplayName));
+            Assert.Equal(expected.Length, persisted.Select(i => (i.GridColumn, i.GridRow)).Distinct().Count());
+            Assert.All(persisted, item => Assert.Null(item.StoredPath));
+        }
+        finally { CleanupTempRoot(root); }
+    }
+
+    [Fact]
+    public async Task LargeAdaptiveDrop_PlansSlotsWithoutRepeatedlyScanningTheGrowingGrid()
+    {
+        var root = CreateTempRoot();
+        try
+        {
+            var (service, repo) = await CreateDrawerServiceAsync(root);
+            var box = await service.CreateBoxAsync("large", BoxType.Normal);
+            var vm = CreateViewModel(box, service, repo);
+            await vm.LoadAsync();
+            // The missing first entry stops Core immediately. Measure only synchronous
+            // slot planning before the first await, excluding file operations and WPF rendering.
+            var paths = Enumerable.Repeat(Path.Combine(root, "missing"), 30_000).ToArray();
+            await vm.ImportPathsAsync(paths.Take(10), 0, 0);
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            var import = vm.ImportPathsAsync(paths, 0, 0);
+            timer.Stop();
+            Assert.Empty(await import);
+            Assert.True(timer.Elapsed < TimeSpan.FromMilliseconds(400), $"Planning took {timer.Elapsed}");
+        }
+        finally { CleanupTempRoot(root); }
+    }
+
     private static DesktopBoxViewModel CreateViewModel(
         Box box,
         DrawerService drawerService,

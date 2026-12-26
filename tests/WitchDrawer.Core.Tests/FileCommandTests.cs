@@ -538,6 +538,120 @@ public sealed class FileCommandTests
         Assert.Empty(await w.Repository.GetPendingFileOperationsAsync());
     }
 
+    [Theory]
+    [InlineData("import")]
+    [InlineData("copy")]
+    [InlineData("rename")]
+    [InlineData("move")]
+    public async Task MissingStoredName_StaysReservedAcrossFileCommands(string operation)
+    {
+        using var w = await Workspace.CreateAsync();
+        var original = w.Source("report", "original");
+        var missing = await w.Service.ImportPathAsync(w.Box.Id, original);
+        var external = Path.Combine(w.Root, "external.txt");
+        File.Move(missing.StoredPath!, external);
+        var newFile = Path.Combine(w.Root, "REPORT.txt");
+        File.WriteAllText(newFile, "new");
+        DrawerItem added;
+        if (operation == "move")
+        {
+            var other = await w.Service.CreateBoxAsync("other", BoxType.Normal);
+            var moved = await w.Service.ImportPathAsync(other.Id, newFile);
+            await w.Service.MoveItemToBoxAsync(moved.Id, w.Box.Id);
+            added = (await w.Repository.GetItemAsync(moved.Id))!;
+        }
+        else if (operation == "rename")
+        {
+            var item = await w.Service.ImportPathAsync(w.Box.Id, w.Source("other", "new"));
+            added = await w.Service.RenameItemAsync(w.Box.Id, item.Id, "REPORT.txt");
+        }
+        else
+        {
+            added = operation == "copy" ? await w.Service.CopyPathToBoxAsync(w.Box.Id, newFile)
+                : await w.Service.ImportPathAsync(w.Box.Id, newFile);
+        }
+
+        Assert.Equal("REPORT (1).txt", added.DisplayName);
+        Assert.True((await w.Service.DeleteItemAsync(missing.Id)).RemovedMissingRecord);
+        Assert.False(File.Exists(original));
+        Assert.Equal("new", File.ReadAllText(added.StoredPath!));
+        Assert.Equal("original", File.ReadAllText(external));
+        Assert.Empty(await w.Repository.GetPendingFileOperationsAsync());
+    }
+
+    [Fact]
+    public async Task DuplicateStoredPath_BlocksAmbiguousMutationsAndKeepsBothRecords()
+    {
+        using var w = await Workspace.CreateAsync();
+        var original = await w.Service.ImportPathAsync(w.Box.Id, w.Source("old", "keep"));
+        var second = original with { Id = Guid.NewGuid(), SourcePath = Path.Combine(w.Root, "other.txt") };
+        await w.Repository.AddItemAsync(second);
+        var other = await w.Service.CreateBoxAsync("other", BoxType.Normal);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => w.Service.CopyPathToBoxAsync(other.Id, original.StoredPath!));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => w.Service.DeleteItemAsync(original.Id));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => w.Service.RenameItemAsync(w.Box.Id, second.Id, "new.txt"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => w.Service.MoveItemToBoxAsync(original.Id, other.Id));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => w.Service.ExportItemToDirectoryAsync(second.Id, w.Root));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => w.Service.DeleteBoxAsync(w.Box.Id));
+        Assert.Equal(2, (await w.Service.GetItemsAsync(w.Box.Id)).Count);
+        Assert.Equal("keep", File.ReadAllText(original.StoredPath!));
+        Assert.Empty(await w.Repository.GetPendingFileOperationsAsync());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MappingListInsertion_RollsBackShiftedRowsWhenWriteFails(bool crossBox)
+    {
+        using var w = await Workspace.CreateAsync();
+        var target = await w.Service.CreateBoxAsync("target", BoxType.Mapping);
+        var source = await w.Service.CreateBoxAsync("source", BoxType.Mapping);
+        var first = await w.Service.ImportPathAsync(target.Id, w.Source("first", "first"), 0, 0);
+        var incoming = w.Source("new", "keep");
+        var moved = await w.Service.ImportPathAsync(source.Id, incoming);
+        await w.Sql("""
+            CREATE TRIGGER FailMappingInsert BEFORE INSERT ON Items WHEN NEW.DisplayName = 'new.txt'
+                BEGIN SELECT RAISE(ABORT, 'fixture'); END;
+            CREATE TRIGGER FailMappingMove BEFORE UPDATE OF BoxId ON Items WHEN NEW.DisplayName = 'new.txt'
+                BEGIN SELECT RAISE(ABORT, 'fixture'); END;
+            """);
+
+        if (crossBox)
+            await Assert.ThrowsAsync<SqliteException>(() => w.Service.MoveItemToBoxAsync(
+                moved.Id, target.Id, expectedBoxId: source.Id, mappingListIndex: 0));
+        else
+        {
+            var result = await w.Service.ImportPathsAsync(target.Id, [new(incoming)], mappingListIndex: 0);
+            Assert.IsType<SqliteException>(result.Failure);
+            Assert.Empty(result.Imported);
+        }
+
+        Assert.Equal(first, Assert.Single(await w.Service.GetItemsAsync(target.Id)));
+        Assert.Equal(moved, Assert.Single(await w.Service.GetItemsAsync(source.Id)));
+        Assert.Equal("keep", File.ReadAllText(incoming));
+    }
+
+    [Fact]
+    public async Task MappingListInsertion_PreservesValidPrefixAcrossBatchBoundaryAndUnpositionedRows()
+    {
+        using var w = await Workspace.CreateAsync();
+        var box = await w.Service.CreateBoxAsync("list", BoxType.Mapping);
+        var a = await w.Service.ImportPathAsync(box.Id, w.Source("a", "a"));
+        var b = await w.Service.ImportPathAsync(box.Id, w.Source("b", "b"));
+        var requests = Enumerable.Range(0, 35).Select(i => new FileImportRequest(w.Source($"f{i}", "ok"))).ToList();
+        requests.Add(new(Path.Combine(w.Root, "does-not-exist")));
+        requests.Add(new(w.Source("skipped", "skipped")));
+
+        var result = await w.Service.ImportPathsAsync(box.Id, requests, mappingListIndex: 1);
+        Assert.IsType<FileNotFoundException>(result.Failure);
+        Assert.Equal(35, result.Imported.Count);
+        var items = await w.Service.GetItemsAsync(box.Id);
+        Assert.Equal(new[] { a.Id }.Concat(result.Imported.Select(item => item.Id)).Append(b.Id),
+            items.Select(item => item.Id));
+        Assert.Equal(items.Count, items.Select(item => (item.GridColumn, item.GridRow)).Distinct().Count());
+        Assert.All(items, item => Assert.True(File.Exists(item.SourcePath)));
+    }
+
     private sealed class Workspace : IDisposable
     {
         public string Root { get; } = Path.Combine(Path.GetTempPath(), "WitchDrawer.FileCommands", Guid.NewGuid().ToString("N"));

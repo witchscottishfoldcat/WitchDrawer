@@ -207,13 +207,18 @@ public sealed partial class DesktopBoxViewModel
         try
         {
             IsBusy = true;
-            var reservedSlots = Items.Select(item => (item.GridColumn, item.GridRow)).ToHashSet();
+            var insertionIndex = IsMappingListMode && IsFreeSort ? startRow : null;
+            var planGrid = IsFreeSort && !insertionIndex.HasValue;
+            var reservedSlots = planGrid ? Items.Select(item => (item.GridColumn, item.GridRow)).ToHashSet() : [];
+            // Keep the extent incrementally. Recomputing Max for every path makes a
+            // large adaptive drop quadratic on the dispatcher.
+            var maxColumn = reservedSlots.Count == 0 ? 0 : reservedSlots.Max(slot => slot.GridColumn);
             var nextColumn = startColumn ?? 0;
             var nextRow = startRow ?? 0;
             var requests = new List<FileImportRequest>(pathList.Length);
             foreach (var path in pathList)
             {
-                if (!IsFreeSort)
+                if (!planGrid)
                 {
                     if (IsFixedSize && Items.Count + requests.Count >= FixedCapacity) break;
                     requests.Add(new FileImportRequest(path));
@@ -227,7 +232,8 @@ public sealed partial class DesktopBoxViewModel
                 }
                 else
                 {
-                    slot = Layout.FindFirstFreeSlot(nextColumn, nextRow, reservedSlots);
+                    slot = Layout.FindFirstFreeSlot(nextColumn, nextRow, reservedSlots, maxColumn);
+                    maxColumn = Math.Max(maxColumn, slot.Column);
                 }
                 reservedSlots.Add(slot);
                 requests.Add(new FileImportRequest(path, slot.Column, slot.Row));
@@ -235,7 +241,8 @@ public sealed partial class DesktopBoxViewModel
                 nextRow = slot.Row;
             }
 
-            var result = await _drawerService.ImportPathsAsync(BoxId, requests, FixedCapacity);
+            var result = await _drawerService.ImportPathsAsync(BoxId, requests, FixedCapacity,
+                mappingListIndex: insertionIndex);
             foreach (var item in result.Imported)
             {
                 importedIds.Add(item.Id);
@@ -313,7 +320,12 @@ public sealed partial class DesktopBoxViewModel
             }
             else
             {
-                if (IsFreeSort)
+                if (IsFreeSort && IsMappingListMode)
+                {
+                    await _drawerService.MoveItemToBoxAsync(itemId, BoxId,
+                        expectedBoxId: sourceBoxId, mappingListIndex: targetRow);
+                }
+                else if (IsFreeSort)
                 {
                     var occupiedSlots = Items.Select(item => (item.GridColumn, item.GridRow)).ToHashSet();
                     (int Column, int Row) targetSlot;
@@ -330,7 +342,8 @@ public sealed partial class DesktopBoxViewModel
                     {
                         targetSlot = Layout.FindFirstFreeSlot(targetColumn, targetRow, occupiedSlots);
                     }
-                    await _drawerService.MoveItemToBoxAsync(itemId, BoxId, targetSlot.Column, targetSlot.Row, capacity: FixedCapacity, expectedBoxId: sourceBoxId);
+                    await _drawerService.MoveItemToBoxAsync(itemId, BoxId, targetSlot.Column, targetSlot.Row,
+                        capacity: FixedCapacity, expectedBoxId: sourceBoxId);
                 }
                 else
                 {

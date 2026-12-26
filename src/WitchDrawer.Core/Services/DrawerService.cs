@@ -102,8 +102,8 @@ public sealed class DrawerService : ISettingsStore
         => _imports.ImportPathAsync(boxId, sourcePath, gridColumn, gridRow, cancellationToken, capacity);
 
     public Task<FileImportResult> ImportPathsAsync(Guid boxId, IReadOnlyList<FileImportRequest> requests,
-        int capacity = int.MaxValue, CancellationToken cancellationToken = default)
-        => _imports.ImportPathsAsync(boxId, requests, capacity, cancellationToken);
+        int capacity = int.MaxValue, CancellationToken cancellationToken = default, int? mappingListIndex = null)
+        => _imports.ImportPathsAsync(boxId, requests, capacity, cancellationToken, mappingListIndex);
 
     public Task UpdateItemGridPositionAsync(
         Guid itemId,
@@ -126,8 +126,9 @@ public sealed class DrawerService : ISettingsStore
         int? gridRow = null,
         CancellationToken cancellationToken = default,
         int capacity = int.MaxValue,
-        Guid? expectedBoxId = null)
-        => _transfers.MoveItemToBoxAsync(itemId, targetBoxId, gridColumn, gridRow, cancellationToken, capacity, expectedBoxId);
+        Guid? expectedBoxId = null,
+        int? mappingListIndex = null)
+        => _transfers.MoveItemToBoxAsync(itemId, targetBoxId, gridColumn, gridRow, cancellationToken, capacity, expectedBoxId, mappingListIndex);
 
     public Task<string> ExportItemToDirectoryAsync(
         Guid itemId,
