@@ -18,6 +18,13 @@ internal sealed class DialogService : IDialogService
     public bool Confirm(string message, string title)
         => Show(new ConfirmationWindow(title, message, canCancel: true), Application.Current.MainWindow);
 
+    public bool ConfirmWithDetails(string message, string title, string detailsTitle, string details)
+    {
+        var dialog = new ConfirmationWindow(title, message, canCancel: true);
+        dialog.ShowDetails(detailsTitle, details);
+        return Show(dialog, Application.Current.MainWindow);
+    }
+
     public void Notify(string message, string title, Window? owner = null)
         => Show(new ConfirmationWindow(title, message, canCancel: false), owner ?? Application.Current.MainWindow);
 

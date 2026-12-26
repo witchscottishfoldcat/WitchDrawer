@@ -74,6 +74,9 @@
   <data name="UpdateAvailable" xml:space="preserve">
     <value>发现新版本</value>
   </data>
+  <data name="WhatsNew" xml:space="preserve">
+    <value>更新内容</value>
+  </data>
   <data name="ClickToChange" xml:space="preserve">
     <value>点击按钮可修改</value>
   </data>

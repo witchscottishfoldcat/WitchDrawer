@@ -617,9 +617,11 @@ public partial class App : Application
     private static Task<bool> ConfirmUpdateAsync(UpdateCheckResult result)
     {
         var versionText = $"v{result.LatestVersion.Major}.{result.LatestVersion.Minor}.{result.LatestVersion.Build}";
-        var choice = DialogService.Shared.Confirm(
+        var choice = DialogService.Shared.ConfirmWithDetails(
             Strings.Format("VersionIsAvailableNNUpdateNowNTheUpdateWill", versionText),
-            Strings.Get("UpdateAvailable"));
+            Strings.Get("UpdateAvailable"),
+            Strings.Get("WhatsNew"),
+            result.ReleaseNotes);
         return Task.FromResult(choice);
     }
 

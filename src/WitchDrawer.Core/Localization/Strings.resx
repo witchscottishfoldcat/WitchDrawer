@@ -74,6 +74,9 @@ The update will download automatically and restart the app.</value>
   <data name="UpdateAvailable" xml:space="preserve">
     <value>Update available</value>
   </data>
+  <data name="WhatsNew" xml:space="preserve">
+    <value>What's new</value>
+  </data>
   <data name="ClickToChange" xml:space="preserve">
     <value>Click to change</value>
   </data>

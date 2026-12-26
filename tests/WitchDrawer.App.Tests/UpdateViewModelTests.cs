@@ -190,6 +190,9 @@ public sealed class UpdateViewModelTests
         {
             if (request.RequestUri!.Host == "api.github.com")
             {
+                if (!request.RequestUri.AbsolutePath.EndsWith("/latest", StringComparison.Ordinal))
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("[]") };
+
                 Interlocked.Increment(ref Checks);
                 return new HttpResponseMessage(CheckStatus)
                 {
