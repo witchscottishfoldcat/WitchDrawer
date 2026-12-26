@@ -149,6 +149,23 @@ public sealed class DrawerService : ISettingsStore
     public Task<DrawerItem> GetItemInBoxAsync(Guid boxId, Guid itemId, CancellationToken cancellationToken = default)
         => _commands.GetItemInBoxAsync(boxId, itemId, cancellationToken);
 
+    /// <summary>
+    /// Runs several file operations in a row without reopening the database from scratch for each.
+    /// The work stays on the caller's context; opening and closing the database do not.
+    /// </summary>
+    public async Task RunBatchAsync(Func<Task> work)
+    {
+        var connection = await Task.Run(() => _repository.Journal.OpenIdleConnectionAsync(CancellationToken.None));
+        try
+        {
+            await work();
+        }
+        finally
+        {
+            await Task.Run(connection.Dispose);
+        }
+    }
+
     public Task<DrawerItem> CopyPathToBoxAsync(Guid boxId, string sourcePath, CancellationToken cancellationToken = default,
         int capacity = int.MaxValue)
         => _commands.CopyPathToBoxAsync(boxId, sourcePath, cancellationToken, capacity);

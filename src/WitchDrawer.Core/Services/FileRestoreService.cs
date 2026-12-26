@@ -58,6 +58,8 @@ internal sealed class FileRestoreService(
                 Failures: Array.Empty<string>());
         }
 
+        // Restoring takes several short database steps per file.
+        await using var idleConnection = await journalRepo.OpenIdleConnectionAsync(cancellationToken);
         var items = await itemsRepo.GetItemsAsync(boxId, cancellationToken);
         var itemIds = items.Select(item => item.Id).ToHashSet();
         var pending = await journalRepo.GetPendingFileOperationsAsync(cancellationToken);

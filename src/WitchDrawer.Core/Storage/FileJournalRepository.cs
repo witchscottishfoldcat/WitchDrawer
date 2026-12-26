@@ -7,6 +7,30 @@ namespace WitchDrawer.Core.Storage;
 
 internal sealed class FileJournalRepository(Func<SqliteConnection> createConnection)
 {
+    /// <summary>
+    /// Opens a connection whose only job is to stay open. SQLite checkpoints and deletes the WAL
+    /// whenever the last connection closes, which dominates a batch that opens one per step.
+    /// It holds no transaction, so it blocks neither writers nor migration.
+    /// </summary>
+    internal async Task<SqliteConnection> OpenIdleConnectionAsync(CancellationToken cancellationToken)
+    {
+        var connection = createConnection();
+        try
+        {
+            await connection.OpenAsync(cancellationToken);
+            // SQLite only attaches to the WAL on the first read.
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT COUNT(*) FROM sqlite_master;";
+            await command.ExecuteScalarAsync(cancellationToken);
+            return connection;
+        }
+        catch
+        {
+            await connection.DisposeAsync();
+            throw;
+        }
+    }
+
     internal Task AddPendingFileOperationAsync(
         PendingFileOperation operation,
         CancellationToken cancellationToken = default,
