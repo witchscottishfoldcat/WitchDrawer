@@ -313,6 +313,21 @@ public sealed partial class MainViewModel
         });
     }
 
+    private async Task SetSelectedBoxSortModeAsync(DrawerItemSortMode sortMode)
+    {
+        if (SelectedBox is not { } selectedBox) return;
+        try
+        {
+            await selectedBox.ApplyDrawerSortModeCommand.ExecuteAsync(sortMode);
+        }
+        catch (Exception exception)
+        {
+            // A button has nobody to await the command, so a failed save would end the process.
+            _logger.Error(exception, "Failed to save the box sort mode.");
+            StatusText = exception.Message;
+        }
+    }
+
     private async Task ToggleSelectedBoxPositionLockAsync()
     {
         var selectedBox = SelectedBox;

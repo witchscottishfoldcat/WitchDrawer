@@ -95,6 +95,7 @@ public partial class App : Application
                 return (paths, logger, isElevated);
             });
             _logger = logger;
+            UnhandledExceptionLogging.Attach(logger);
             if (Volatile.Read(ref _shutdownStarted) != 0)
             {
                 await logger.DisposeAsync();
