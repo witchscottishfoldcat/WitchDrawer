@@ -9,7 +9,7 @@ namespace WitchDrawer.App.ViewModels;
 /// <summary>DesktopBoxViewModel 的拖放部分：文件导入/移动/导出、拖拽预览与画布尺寸。</summary>
 public sealed partial class DesktopBoxViewModel
 {
-    private BoxItemLayout Layout => new(IsFixedSize ? _sizeMode : BoxSizeModeState.Adaptive, _occupiedColumns);
+    private BoxItemLayout Layout => new(IsFixedSize ? _sizeMode : BoxSizeModeState.Adaptive);
 
     public (int Column, int Row) GetGridSlot(
         double x,
