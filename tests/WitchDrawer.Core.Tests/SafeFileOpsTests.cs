@@ -561,6 +561,54 @@ public sealed class SafeFileOpsTests
     }
 
     [Fact]
+    public async Task Move_SameVolumeFileInUse_FailsWithoutCopyingIt()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        using var workspace = new TempWorkspace();
+        var source = workspace.WriteFile("in-use.txt", "payload");
+        var targetDirectory = workspace.CreateDirectory("target");
+        var created = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var sentinelSeen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var watcher = new FileSystemWatcher(targetDirectory);
+        watcher.Created += (_, args) =>
+        {
+            if (args.Name == "sentinel") sentinelSeen.TrySetResult();
+            else created.Enqueue(args.Name!);
+        };
+        watcher.EnableRaisingEvents = true;
+
+        using (new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            Assert.Throws<IOException>(() => SafeFileOps.Move(
+                source, Path.Combine(targetDirectory, "in-use.txt"), isDirectory: false));
+        }
+
+        // Events arrive in order, so seeing the sentinel proves no copy was started before it.
+        File.WriteAllText(Path.Combine(targetDirectory, "sentinel"), string.Empty);
+        await sentinelSeen.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Empty(created);
+        Assert.Equal("payload", File.ReadAllText(source));
+    }
+
+    [Fact]
+    public async Task Move_SameVolumeFileBrieflyInUse_RetriesAndCompletes()
+    {
+        using var workspace = new TempWorkspace();
+        var source = workspace.WriteFile("brief.txt", "payload");
+        var target = Path.Combine(workspace.Root, "moved.txt");
+        Task move;
+        using (new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            move = SafeFileOps.MoveAsync(source, target, isDirectory: false);
+            await Task.Delay(100);
+        }
+
+        await move.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.False(File.Exists(source));
+        Assert.Equal("payload", File.ReadAllText(target));
+    }
+
+    [Fact]
     public void CopyThenDelete_SourceDeleteFails_RollbackRemovesReadOnlyCopy()
     {
         // 源被占用（无法删除）时回滚必须连只读副本一起清掉，否则目标位置残留重复文件。

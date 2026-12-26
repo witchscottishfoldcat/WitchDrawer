@@ -143,19 +143,21 @@ internal static class SafeFileOps
             {
                 if (isDirectory)
                 {
-                    Directory.Move(sourcePath, destinationPath);
+                    MoveDirectoryWithTransientLockRetry(sourcePath, destinationPath, cancellationToken);
                 }
                 else
                 {
-                    File.Move(sourcePath, destinationPath);
+                    MoveFileWithTransientLockRetry(sourcePath, destinationPath, cancellationToken);
                 }
 
                 return;
             }
-            catch (IOException exception) when (exception.HResult != unchecked((int)0x80070005))
+            catch (IOException exception) when (exception.HResult != unchecked((int)0x80070005)
+                && !IsTransientLockViolation(exception))
             {
                 // A mount point can cross volumes even with matching drive letters.
-                // Access denied must reach the caller before we start copying.
+                // Access denied must reach the caller before we start copying. So must a file
+                // in use: the copy would run in full and then fail to remove the same source.
             }
         }
 
