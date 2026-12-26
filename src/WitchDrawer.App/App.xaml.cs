@@ -361,6 +361,9 @@ public partial class App : Application
             }
             desktopReady.TrySetResult(desktopBoxManager);
             startupTimer.Mark("桌面盒子全部就绪");
+            // The updater kills and rolls back a version that is not confirmed in time,
+            // so confirm before any dialog that waits for the user.
+            await updateService.ConfirmUpdateStartupAsync();
             if (isElevated)
             {
                 mainViewModel.ReportStatus(Strings.Get("RunningAsAdministratorWindowsRestrictsFileDropsFromWindows"));
@@ -377,7 +380,6 @@ public partial class App : Application
                     + Environment.NewLine + details,
                     Strings.Get("WitchDrawerFileRecovery"));
             }
-            await updateService.ConfirmUpdateStartupAsync();
             if (Volatile.Read(ref _shutdownStarted) != 0) return;
             await FireAndForget.ObserveAsync(_pluginRuntime.EnsureInitializedAsync(), logger, "Plugin restore failed.");
             if (Volatile.Read(ref _shutdownStarted) != 0) return;
