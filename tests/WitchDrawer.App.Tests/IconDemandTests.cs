@@ -225,6 +225,48 @@ public sealed class IconDemandTests
     }
 
     [Fact]
+    public async Task FallbackIcon_IsReusedBrieflyThenReplacedOnceTheFileIsReachable()
+    {
+        var online = false;
+        var extractions = 0;
+        ImageSource Extract(string path, bool isDirectory, int size)
+        {
+            extractions++;
+            var icon = CreateIcon();
+            if (!online) ShellIconProvider.MarkFallback(icon);
+            return icon;
+        }
+
+        var brief = new ShellIconCache(Extract);
+        Assert.Same(await brief.GetIconAsync("offline.txt", false, 32), await brief.GetIconAsync("offline.txt", false, 32));
+        Assert.Equal(1, extractions);
+
+        var expired = new ShellIconCache(Extract, fallbackLifetime: TimeSpan.Zero);
+        var item = CreateItem("offline.txt", expired.GetIconAsync);
+        using var visible = item.AcquireIconDemand();
+        await WaitUntilAsync(() => item.HasIcon);
+        Assert.True(ShellIconProvider.IsFallback(item.IconImage));
+
+        online = true;
+        await WaitUntilAsync(() =>
+        {
+            item.RequestIconSize(32);
+            return !ShellIconProvider.IsFallback(item.IconImage);
+        });
+        var real = item.IconImage;
+        var settled = extractions;
+        item.RequestIconSize(32);
+        Assert.Same(real, await expired.GetIconAsync("offline.txt", false, 32));
+        Assert.Equal(settled, extractions);
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while (!condition()) await Task.Delay(10, timeout.Token);
+    }
+
+    [Fact]
     public void LastConsumer_ReleasesImageAndVisibleAgainCanReuseIt()
     {
         var icon = CreateIcon();

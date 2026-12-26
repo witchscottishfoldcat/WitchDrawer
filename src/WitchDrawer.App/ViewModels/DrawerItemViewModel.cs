@@ -258,9 +258,12 @@ public sealed class DrawerItemViewModel : LocalizedObservableObject, IVirtualizi
         }
     }
 
+    // A fallback icon stays on screen but still counts as missing, so a refresh can replace it.
+    private bool NeedsIcon => !HasIcon || ShellIconProvider.IsFallback(_iconImage);
+
     public void ReloadIconIfNeeded()
     {
-        if (!HasIcon && IsIconLoadRequested)
+        if (NeedsIcon && IsIconLoadRequested)
         {
             StartIconLoadIfNeeded();
         }
@@ -270,7 +273,7 @@ public sealed class DrawerItemViewModel : LocalizedObservableObject, IVirtualizi
     {
         var normalizedSize = NormalizeIconPixelSize(iconPixelSize);
         var previousSize = Interlocked.Exchange(ref _requestedIconPixelSize, normalizedSize);
-        if ((previousSize != normalizedSize || !HasIcon) && IsIconLoadRequested)
+        if ((previousSize != normalizedSize || NeedsIcon) && IsIconLoadRequested)
         {
             StartIconLoadIfNeeded();
         }
@@ -322,7 +325,7 @@ public sealed class DrawerItemViewModel : LocalizedObservableObject, IVirtualizi
 
             _iconLoadCancellation?.Cancel();
             _iconLoadCancellation = null;
-            if (_loadedIconPixelSize == requestedSize && HasIcon)
+            if (_loadedIconPixelSize == requestedSize && !NeedsIcon)
             {
                 return;
             }

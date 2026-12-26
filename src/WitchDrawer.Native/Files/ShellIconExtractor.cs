@@ -260,7 +260,10 @@ public static class ShellIconExtractor
             return null;
         }
 
-        return new NativeShellImage(info.IconHandle, isBitmap: false);
+        return new NativeShellImage(info.IconHandle, isBitmap: false)
+        {
+            IsFallback = (flags & ShgfiUseFileAttributes) != 0
+        };
     }
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = false)]
