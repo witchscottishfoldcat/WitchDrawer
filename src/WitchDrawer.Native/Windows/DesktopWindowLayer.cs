@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Text;
 using static WitchDrawer.Native.Windows.User32Interop;
 
 namespace WitchDrawer.Native.Windows;
@@ -29,10 +30,18 @@ public static class DesktopWindowLayer
     {
         if (owner == 0 || handles.Count == 0) return;
 
-        // The order among boxes and widgets is immaterial. Leave the contiguous
-        // group immediately above the shell alone, even if its order changed.
-        var raised = new HashSet<nint>(handles);
+        // Windows 11 keeps persistent shell desktop surfaces (WorkerW) directly
+        // above Progman. Owned boxes belong above those surfaces, so skip the
+        // shell's desktop band before looking for the owned group.
         var above = GetWindow(owner, PreviousWindow);
+        while (above != 0 && IsShellDesktopLayer(owner, above))
+        {
+            above = GetWindow(above, PreviousWindow);
+        }
+
+        // The order among boxes and widgets is immaterial. Leave the contiguous
+        // group immediately above the desktop band alone, even if its order changed.
+        var raised = new HashSet<nint>(handles);
         while (above != 0 && raised.Remove(above))
         {
             if (raised.Count == 0) return;
@@ -51,6 +60,24 @@ public static class DesktopWindowLayer
             SetWindowPos(handle, insertion, 0, 0, 0, 0,
                 SetWindowPosNoMove | SetWindowPosNoSize | SetWindowPosNoActivate | NoOwnerZOrder);
         }
+    }
+
+    // Desktop surfaces Explorer keeps between the shell owner (Progman) and the
+    // owned boxes. They are part of the desktop band, not windows that have to
+    // stay below the boxes; treating them as foreign leaves every repair
+    // unsettled and rewrites Z order on each WM_WINDOWPOSCHANGED.
+    private static bool IsShellDesktopLayer(nint owner, nint window)
+    {
+        var className = new StringBuilder(16);
+        if (GetClassNameW(window, className, className.Capacity) <= 0
+            || className.ToString() != "WorkerW")
+        {
+            return false;
+        }
+
+        GetWindowThreadProcessId(owner, out var ownerProcess);
+        GetWindowThreadProcessId(window, out var windowProcess);
+        return ownerProcess != 0 && ownerProcess == windowProcess;
     }
 
     // Inserting directly after a topmost predecessor would promote the box.
@@ -149,6 +176,8 @@ public static class DesktopWindowLayer
     private static extern nint GetShellWindow();
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(nint window, out uint process);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassNameW(nint window, StringBuilder className, int maximumCount);
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool IsWindow(nint window);
