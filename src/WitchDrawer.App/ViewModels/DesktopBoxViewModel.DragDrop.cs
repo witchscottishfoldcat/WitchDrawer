@@ -323,7 +323,7 @@ public sealed partial class DesktopBoxViewModel
                 if (IsFreeSort && IsMappingListMode)
                 {
                     await _drawerService.MoveItemToBoxAsync(itemId, BoxId,
-                        expectedBoxId: sourceBoxId, mappingListIndex: targetRow);
+                        capacity: FixedCapacity, expectedBoxId: sourceBoxId, mappingListIndex: targetRow);
                 }
                 else if (IsFreeSort)
                 {
@@ -490,16 +490,13 @@ public sealed partial class DesktopBoxViewModel
             }
         }
 
-        if (IsFixedSize)
-        {
-            GridCanvasWidth = Math.Max(1, SizeMode.Columns) * LayoutSettings.ItemSlotWidth;
-            GridCanvasHeight = Math.Max(1, SizeMode.Rows) * LayoutSettings.ItemSlotHeight;
-        }
-        else
-        {
-            GridCanvasWidth = Math.Max(1, maxCol + 1) * LayoutSettings.ItemSlotWidth;
-            GridCanvasHeight = Math.Max(1, maxRow + 1) * LayoutSettings.ItemSlotHeight;
-        }
+        UpdateCanvasDimensions(maxCol + 1, maxRow + 1);
+    }
+
+    private void UpdateCanvasDimensions(int columns, int rows)
+    {
+        GridCanvasWidth = Math.Max(1, IsFixedSize ? SizeMode.Columns : columns) * LayoutSettings.ItemSlotWidth;
+        GridCanvasHeight = Math.Max(1, IsFixedSize ? SizeMode.Rows : rows) * LayoutSettings.ItemSlotHeight;
 
         // 记录画布尺寸实际变化的时刻：GetGridSlot 在此后的极短窗口内冻结落点计算。
         if (GridCanvasWidth != _lastCanvasWidth || GridCanvasHeight != _lastCanvasHeight)

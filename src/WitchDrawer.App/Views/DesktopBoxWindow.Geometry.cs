@@ -189,7 +189,7 @@ public partial class DesktopBoxWindow
                 _isRollTransitioning,
                 IsVisible,
                 e.PreviousSize != e.NewSize,
-                _isDrawerResizing,
+                _isBoxResizing,
                 ViewModel.IsDragPreviewVisible))
         {
             return;
@@ -202,7 +202,7 @@ public partial class DesktopBoxWindow
     {
         _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
         {
-            if (_isVisibleBoundsClampingEnabled && IsVisible && !_isDrawerResizing
+            if (_isVisibleBoundsClampingEnabled && IsVisible && !_isBoxResizing
                 && !ViewModel.IsDragPreviewVisible
                 && !_isDisplayLayoutRecoveryPending && !_isRestoringDisplayLayout)
             {

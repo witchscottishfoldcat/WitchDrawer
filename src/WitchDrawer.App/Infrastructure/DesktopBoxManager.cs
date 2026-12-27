@@ -240,6 +240,7 @@ public sealed partial class DesktopBoxManager : IBoxContentRefreshTarget
                     await viewModel.LoadFileNameVisibilityAsync(startupSnapshot);
                     await viewModel.LoadMappingViewModeAsync(startupSnapshot);
                     await viewModel.LoadMappingListWidthAsync(startupSnapshot);
+                    await viewModel.LoadMappingListHeightAsync(startupSnapshot);
                     await viewModel.LoadTodoPanelSizeAsync(startupSnapshot);
                     // The persisted drawer height is snapped against the active row height.
                     // Load the file-name row first so a saved 4x4 cover stays 4x4 after restart.

@@ -160,6 +160,47 @@ public sealed class DesktopBoxGridAlignmentTests
     [InlineData(1.0)]
     [InlineData(1.25)]
     [InlineData(1.5)]
+    public void MappingResize_GridAndListUseSeparateHandlesAndListStartsAtContentHeight(double dpi)
+    {
+        RunOnSta(() =>
+        {
+            var model = CreateViewModel(BoxType.Mapping, "6x6", true, false, false);
+            var window = LoadWindow(model, dpi);
+            try
+            {
+                var gridGrip = (FrameworkElement)window.FindName("FixedGridResizeThumb");
+                var listGrip = (FrameworkElement)window.FindName("MappingListHeightResizeThumb");
+                var list = (ListBox)window.FindName("FileList");
+                Assert.Equal(Visibility.Visible, gridGrip.Visibility);
+                Assert.Equal(Visibility.Collapsed, listGrip.Visibility);
+                model.ResizeFixedGrid(6 * model.LayoutSettings.ItemSlotWidth, 5 * model.LayoutSettings.ItemSlotHeight);
+                UpdateLayout(window);
+                Assert.True(gridGrip.ActualWidth > 0 && gridGrip.ActualHeight > 0);
+
+                typeof(DesktopBoxViewModel).GetMethod("SetMappingListMode",
+                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                    .Invoke(model, [true]);
+                UpdateLayout(window);
+                Assert.Equal(Visibility.Collapsed, gridGrip.Visibility);
+                Assert.Equal(Visibility.Visible, listGrip.Visibility);
+                Assert.True(listGrip.ActualHeight > 0 && listGrip.ActualWidth > 0);
+                var autoHeight = list.ActualHeight;
+                Assert.InRange(autoHeight, list.MinHeight, list.MaxHeight - 1);
+                model.ResizeMappingListHeight(4 * model.LayoutSettings.MappingListRowHeight);
+                UpdateLayout(window);
+                Assert.Equal(model.MappingListHeight, list.ActualHeight, precision: 4);
+                model.ResizeMappingListHeight(double.NaN);
+                UpdateLayout(window);
+                Assert.Equal(autoHeight, list.ActualHeight, precision: 4);
+            }
+            finally { window.Close(); }
+        });
+    }
+
+    [Theory]
+    [InlineData(1.0)]
+    [InlineData(1.25)]
+    [InlineData(1.5)]
     public void MappingListInsertionLine_AlignsOnTheFirstVisibleLayout(double dpi)
     {
         RunOnSta(() =>

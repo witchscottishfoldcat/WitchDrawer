@@ -175,12 +175,28 @@ internal sealed class ItemRepository(Func<SqliteConnection> createConnection)
     public Task AddItemAsync(DrawerItem item, CancellationToken cancellationToken = default)
         => AddItemsAsync([item], cancellationToken);
 
-    internal async Task AddItemsAsync(IReadOnlyList<DrawerItem> items, CancellationToken cancellationToken,
-        IReadOnlyDictionary<Guid, (int GridColumn, int GridRow)>? shifts = null)
+    // 映射引用不经过文件操作日志。必须在写入及列表移位的同一事务内复核剩余容量。
+    private static async Task EnsureMappingCapacityAsync(SqliteConnection connection, SqliteTransaction transaction,
+        Guid boxId, int capacity, int incoming, CancellationToken cancellationToken)
     {
+        using var count = connection.CreateCommand();
+        count.Transaction = transaction;
+        count.CommandText = "SELECT COUNT(*) FROM Items WHERE BoxId = $boxId;";
+        count.Parameters.AddWithValue("$boxId", boxId.ToString());
+        var used = Convert.ToInt64(await count.ExecuteScalarAsync(cancellationToken));
+        if (used + incoming > capacity) throw new BoxFullException();
+    }
+
+    internal async Task AddItemsAsync(IReadOnlyList<DrawerItem> items, CancellationToken cancellationToken,
+        IReadOnlyDictionary<Guid, (int GridColumn, int GridRow)>? shifts = null, int capacity = int.MaxValue)
+    {
+        if (items.Count == 0) return;
         await using var connection = createConnection();
         await connection.OpenAsync(cancellationToken);
-        using var transaction = items.Count > 1 || shifts is { Count: > 0 } ? connection.BeginTransaction() : null;
+        using var transaction = items.Count > 1 || shifts is { Count: > 0 } || capacity != int.MaxValue
+            ? connection.BeginTransaction() : null;
+        if (capacity != int.MaxValue)
+            await EnsureMappingCapacityAsync(connection, transaction!, items[0].BoxId, capacity, items.Count, cancellationToken);
         if (shifts is { Count: > 0 })
             await UpdatePositionsAsync(connection, transaction!, shifts, items[0].BoxId, cancellationToken);
         foreach (var item in items)
@@ -330,13 +346,17 @@ internal sealed class ItemRepository(Func<SqliteConnection> createConnection)
         int? gridColumn,
         int? gridRow,
         CancellationToken cancellationToken = default,
-        IReadOnlyDictionary<Guid, (int GridColumn, int GridRow)>? shifts = null)
+        IReadOnlyDictionary<Guid, (int GridColumn, int GridRow)>? shifts = null,
+        int capacity = int.MaxValue)
     {
         await using var connection = createConnection();
         await connection.OpenAsync(cancellationToken);
-        using var transaction = shifts is { Count: > 0 } ? connection.BeginTransaction() : null;
-        if (transaction is not null)
-            await UpdatePositionsAsync(connection, transaction, shifts!, targetBoxId, cancellationToken);
+        using var transaction = shifts is { Count: > 0 } || capacity != int.MaxValue
+            ? connection.BeginTransaction() : null;
+        if (capacity != int.MaxValue)
+            await EnsureMappingCapacityAsync(connection, transaction!, targetBoxId, capacity, 1, cancellationToken);
+        if (shifts is { Count: > 0 })
+            await UpdatePositionsAsync(connection, transaction!, shifts, targetBoxId, cancellationToken);
 
         using var command = connection.CreateCommand();
         command.Transaction = transaction;

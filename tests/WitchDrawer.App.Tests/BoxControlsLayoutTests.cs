@@ -249,13 +249,19 @@ public sealed class BoxControlsLayoutTests
 
             await model.CreateMappingBoxCommand.ExecuteAsync(null);
             await Dispatcher.Yield(DispatcherPriority.DataBind);
-            Assert.False(model.BoxSizeSettings.HasSelection);
+            await model.BoxSizeSettings.WaitForPendingLoadsAsync();
+            Assert.Same(model.SelectedBox, model.BoxSizeSettings.SelectedBox);
+            Assert.True(model.BoxSizeSettings.IsAdaptiveMode);
             Assert.Equal(Visibility.Collapsed, ((ComboBox)view.FindName("VisualStyleChoice")).Parent is Grid grid ? grid.Visibility : Visibility.Visible);
             var afterSwitch = await drawer.Settings.GetAllSettingsAsync();
             foreach (var (key, value) in saved) Assert.Equal(value, afterSwitch[key]);
             Assert.DoesNotContain(afterSwitch.Keys, key => key.Contains(model.SelectedBox!.Id.ToString(), StringComparison.OrdinalIgnoreCase));
 
             var mapping = model.SelectedBox!;
+            await Edit("SizeModeChoice", true, () => model.BoxSizeSettings.UseFixedModeCommand.ExecutionTask);
+            Assert.Equal("Fixed:4:4", await drawer.Settings.GetSettingAsync(BoxViewModel.GetSizeModeSettingKey(mapping.Id)));
+            await Edit("SizeModeChoice", false, () => model.BoxSizeSettings.UseAdaptiveModeCommand.ExecutionTask);
+            Assert.Equal("Adaptive", await drawer.Settings.GetSettingAsync(BoxViewModel.GetSizeModeSettingKey(mapping.Id)));
             var names = (ComboBox)view.FindName("FileNameChoice");
             Assert.Equal(Visibility.Visible, Assert.IsType<Grid>(names.Parent).Visibility);
             await Edit("FileNameChoice", true, () => mapping.ToggleFileNameVisibilityCommand.ExecutionTask);

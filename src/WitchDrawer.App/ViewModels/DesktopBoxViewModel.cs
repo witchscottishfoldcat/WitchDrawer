@@ -87,6 +87,7 @@ public sealed partial class DesktopBoxViewModel : LocalizedObservableObject
     private bool _isDragOver;
     private bool _isMappingListMode;
     private double _mappingListWidth;
+    private double _mappingListHeight = double.NaN;
     private bool _hasCustomMappingListWidth;
     private double _todoPanelWidth = DefaultTodoPanelWidth;
     private double _todoPanelHeight = DefaultTodoPanelHeight;
@@ -152,6 +153,13 @@ public sealed partial class DesktopBoxViewModel : LocalizedObservableObject
     public DesktopBoxLayoutSettings LayoutSettings => _layoutSettings;
 
     public double MappingListWidth => _mappingListWidth;
+
+    // NaN 对应 WPF 的 Auto；没有手动调整时只受列表 Min/MaxHeight 约束。
+    public double MappingListHeight => _mappingListHeight;
+
+    public bool ShowFixedResizeHandle => SupportsFixedSize && IsGridMode && !IsRolledUp;
+
+    public bool ShowListHeightResizeHandle => IsMappingListMode && !IsRolledUp;
 
     public double TodoPanelWidth => _todoPanelWidth;
 
@@ -255,10 +263,7 @@ public sealed partial class DesktopBoxViewModel : LocalizedObservableObject
 
     public bool IsDrawerBox => Type == BoxType.Drawer;
 
-    /// <summary>
-    /// 固定 m×n 格尺寸仅适用于普通网格收纳盒；其余盒型始终自适应。
-    /// </summary>
-    public bool SupportsFixedSize => Type is BoxType.Normal or BoxType.Pixel;
+    public bool SupportsFixedSize => BoxSizeModeState.Supports(Type);
 
     public BoxSizeModeState SizeMode => _sizeMode;
 
@@ -553,6 +558,7 @@ public sealed partial class DesktopBoxViewModel : LocalizedObservableObject
         OnPropertyChanged(nameof(DrawerCoverDisplayContentHeight));
         OnPropertyChanged(nameof(IsMappingListMode));
         OnPropertyChanged(nameof(IsGridMode));
+        NotifyResizeHandlesChanged();
         OnPropertyChanged(nameof(TypeLabel));
         OnPropertyChanged(nameof(Description));
         OnPropertyChanged(nameof(IsEmpty));

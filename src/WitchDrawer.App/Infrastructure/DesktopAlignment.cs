@@ -6,6 +6,8 @@ namespace WitchDrawer.App.Infrastructure;
 /// <summary>One physical-pixel alignment space for all desktop boxes and hosted widgets.</summary>
 internal sealed class DesktopAlignment
 {
+    private const double ThresholdDip = 10;
+    private const double GapDip = 8;
     private readonly Dictionary<Window, Func<Rect>> _targets = [];
     private readonly List<Rect> _otherBounds = [];
     private GuideLineWindow? _verticalGuide;
@@ -60,6 +62,21 @@ internal sealed class DesktopAlignment
     private SnapAlignment Evaluate(Window source, Rect bounds, SnapAlignment previous)
     {
         if (bounds.IsEmpty) return default;
+        var scale = VisualTreeHelper.GetDpi(source).DpiScaleX;
+        return SnapGeometry.Evaluate(bounds, OtherBounds(source), ThresholdDip * scale, GapDip * scale, previous);
+    }
+
+    internal SnapAlignment PreviewResize(Window source, Rect proposed, Rect limits, SnapAlignment previous)
+    {
+        var scale = VisualTreeHelper.GetDpi(source).DpiScaleX;
+        var snap = SnapGeometry.EvaluateResize(proposed, limits, OtherBounds(source),
+            ThresholdDip * scale, GapDip * scale, previous);
+        ShowGuides(snap);
+        return snap;
+    }
+
+    private IReadOnlyList<Rect> OtherBounds(Window source)
+    {
         _otherBounds.Clear();
         foreach (var (window, getBounds) in _targets)
         {
@@ -68,11 +85,10 @@ internal sealed class DesktopAlignment
             if (!other.IsEmpty) _otherBounds.Add(other);
         }
 
-        var scale = VisualTreeHelper.GetDpi(source).DpiScaleX;
-        return SnapGeometry.Evaluate(bounds, _otherBounds, 10 * scale, 8 * scale, previous);
+        return _otherBounds;
     }
 
-    private void HideGuides()
+    internal void HideGuides()
     {
         _verticalGuide?.Hide();
         _horizontalGuide?.Hide();

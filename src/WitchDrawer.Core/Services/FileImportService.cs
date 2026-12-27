@@ -94,7 +94,7 @@ internal sealed class FileImportService(
                         var shifts = mappingListIndex is int index
                             ? await MappingListLayout.InsertAsync(itemsRepo, box.Id, index, mappings, cancellationToken)
                             : null;
-                        await itemsRepo.AddItemsAsync(mappings, cancellationToken, shifts);
+                        await itemsRepo.AddItemsAsync(mappings, cancellationToken, shifts, capacity);
                         imported.AddRange(mappings);
                     }
                 }

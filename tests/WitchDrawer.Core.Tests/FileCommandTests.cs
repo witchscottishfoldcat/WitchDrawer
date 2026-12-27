@@ -655,6 +655,26 @@ public sealed class FileCommandTests
     }
 
     [Fact]
+    public async Task ConcurrentMappingImports_OnlyOneCanClaimTheLastSlot()
+    {
+        using var w = await Workspace.CreateAsync();
+        var box = await w.Service.CreateBoxAsync("mapping", BoxType.Mapping);
+        var other = new DrawerService(w.Paths, w.Repository);
+        var first = w.Source("first", "first");
+        var second = w.Source("second", "second");
+        var a = w.Service.ImportPathAsync(box.Id, first, capacity: 1);
+        var b = other.ImportPathAsync(box.Id, second, capacity: 1);
+
+        await Assert.ThrowsAsync<BoxFullException>(() => Task.WhenAll(a, b));
+        var reference = Assert.Single(await w.Service.GetItemsAsync(box.Id));
+        Assert.True(a.IsCompletedSuccessfully ^ b.IsCompletedSuccessfully);
+        Assert.Equal(a.IsCompletedSuccessfully ? first : second, reference.SourcePath);
+        Assert.Null(reference.StoredPath);
+        Assert.True(File.Exists(first));
+        Assert.True(File.Exists(second));
+    }
+
+    [Fact]
     public async Task MappingListInsertion_PreservesValidPrefixAcrossBatchBoundaryAndUnpositionedRows()
     {
         using var w = await Workspace.CreateAsync();

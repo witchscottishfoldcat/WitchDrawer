@@ -156,8 +156,8 @@ public sealed class BoxSizeSettingsTests
             var (drawerService, repository) = await CreateDrawerServiceAsync(root);
             var box = new Box(
                 Guid.NewGuid(),
-                "映射收纳盒",
-                BoxType.Mapping,
+                "抽屉收纳盒",
+                BoxType.Drawer,
                 null,
                 0,
                 DateTimeOffset.UtcNow,
@@ -370,20 +370,22 @@ public sealed class BoxSizeSettingsTests
         }
     }
 
-    [Fact]
-    public async Task SizeSettingsViewModel_IgnoresBoxesWithoutFixedSizeSupport()
+    [Theory]
+    [InlineData(BoxType.Todo)]
+    [InlineData(BoxType.Drawer)]
+    public async Task SizeSettingsViewModel_IgnoresBoxesWithoutFixedSizeSupport(BoxType type)
     {
         var root = CreateTempRoot();
         try
         {
             var (drawerService, _) = await CreateDrawerServiceAsync(root);
-            var mappingBox = new Box(
-                Guid.NewGuid(), "映射", BoxType.Mapping, null, 1,
+            var box = new Box(
+                Guid.NewGuid(), "非网格", type, null, 1,
                 DateTimeOffset.UtcNow, DateTimeOffset.UtcNow);
             var viewModel = new BoxSizeSettingsViewModel(drawerService, new RecordingLogger());
 
             viewModel.SetTargetBox(
-                new BoxViewModel(mappingBox, drawerService, BoxVisualStyle.Modern, false));
+                new BoxViewModel(box, drawerService, BoxVisualStyle.Modern, false));
 
             Assert.Null(viewModel.SelectedBox);
             Assert.False(viewModel.HasSelection);

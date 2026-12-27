@@ -149,7 +149,8 @@ internal sealed class FileTransferService(
             gridColumn,
             gridRow,
             cancellationToken,
-            shifts);
+            shifts,
+            capacity);
         Changes.Publish(sourceBox.Id, targetBox.Id);
     }
 

@@ -65,7 +65,7 @@ public partial class DesktopBoxWindow
         {
             return;
         }
-        if (_isMappingViewTransitioning || _isRollTransitioning || _isDrawerResizing || _isSurfaceDragging
+        if (_isMappingViewTransitioning || _isRollTransitioning || _isBoxResizing || _isSurfaceDragging
             || ViewModel.IsDragPreviewVisible)
         {
             RequestDisplayLayoutRecovery();

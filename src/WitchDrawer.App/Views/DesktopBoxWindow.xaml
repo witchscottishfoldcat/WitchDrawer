@@ -34,10 +34,6 @@
             <Setter Property="MinWidth" Value="180" />
             <Setter Property="MinHeight" Value="120" />
             <Style.Triggers>
-                <DataTrigger Binding="{Binding IsMappingListMode}" Value="True">
-                    <Setter Property="MinWidth" Value="150" />
-                    <Setter Property="MinHeight" Value="86" />
-                </DataTrigger>
                 <DataTrigger Binding="{Binding IsDrawerCollapsed}" Value="True">
                     <Setter Property="MinWidth" Value="0" />
                     <Setter Property="MinHeight" Value="0" />
@@ -45,6 +41,10 @@
                 <DataTrigger Binding="{Binding IsFixedSize}" Value="True">
                     <Setter Property="MinWidth" Value="0" />
                     <Setter Property="MinHeight" Value="0" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsMappingListMode}" Value="True">
+                    <Setter Property="MinWidth" Value="150" />
+                    <Setter Property="MinHeight" Value="86" />
                 </DataTrigger>
                 <DataTrigger Binding="{Binding IsRolledUp}" Value="True">
                     <Setter Property="MinHeight" Value="0" />
@@ -500,11 +500,32 @@
                 </ListBox.ItemTemplate>
             </ListBox>
 
+            <Thumb x:Name="FixedGridResizeThumb"
+                   Grid.Row="1" Panel.ZIndex="12"
+                   Width="18" Height="18" Margin="0,0,-3,-3"
+                   HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                   Cursor="SizeNWSE" Opacity="0.55"
+                   Visibility="{Binding ShowFixedResizeHandle, Converter={StaticResource BooleanToVisibilityConverter}}"
+                   DragStarted="OnBoxResizeStarted"
+                   DragDelta="OnBoxResizeDelta"
+                   DragCompleted="OnBoxResizeCompleted">
+                <Thumb.Template>
+                    <ControlTemplate TargetType="{x:Type Thumb}">
+                        <Grid Background="Transparent">
+                            <Path Data="M 5,14 L 14,5 M 10,14 L 14,10"
+                                  Stroke="{DynamicResource TextMutedBrush}" StrokeThickness="1.4"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                        </Grid>
+                    </ControlTemplate>
+                </Thumb.Template>
+            </Thumb>
+
             <ListBox x:Name="FileList"
                      ItemTemplate="{StaticResource MappingFileTemplate}"
                      Grid.Row="1"
                      Panel.ZIndex="1"
                       Width="{Binding MappingListWidth}"
+                      Height="{Binding MappingListHeight}"
                       MinHeight="{Binding LayoutSettings.MappingListMinHeight}"
                       MaxHeight="{Binding LayoutSettings.MappingListMaxHeight}"
                       Margin="{Binding LayoutSettings.MappingListMargin}"
@@ -598,6 +619,23 @@
                    DragStarted="OnMappingListResizeStarted"
                    DragDelta="OnMappingListResizeDelta"
                    DragCompleted="OnMappingListResizeCompleted">
+                <Thumb.Template>
+                    <ControlTemplate TargetType="{x:Type Thumb}">
+                        <Grid Background="Transparent" />
+                    </ControlTemplate>
+                </Thumb.Template>
+            </Thumb>
+
+            <Thumb x:Name="MappingListHeightResizeThumb"
+                   Grid.Row="1" Panel.ZIndex="12"
+                   Height="8" Margin="5,0,10,-2"
+                   HorizontalAlignment="Stretch" VerticalAlignment="Bottom"
+                   Cursor="SizeNS"
+                   Visibility="{Binding ShowListHeightResizeHandle, Converter={StaticResource BooleanToVisibilityConverter}}"
+                   PreviewMouseLeftButtonDown="OnListHeightPreviewMouseDown"
+                   DragStarted="OnBoxResizeStarted"
+                   DragDelta="OnBoxResizeDelta"
+                   DragCompleted="OnBoxResizeCompleted">
                 <Thumb.Template>
                     <ControlTemplate TargetType="{x:Type Thumb}">
                         <Grid Background="Transparent" />

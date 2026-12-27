@@ -12,7 +12,7 @@ using WitchDrawer.Core.Abstractions;
 namespace WitchDrawer.App.ViewModels;
 
 /// <summary>
-/// 「收纳盒配置」面板中盒子尺寸控制行的 ViewModel：跟随主窗口当前选中的普通收纳盒，
+/// 「收纳盒配置」面板中盒子尺寸控制行的 ViewModel：跟随主窗口当前选中的网格收纳盒，
 /// 在自适应与固定 m×n 格之间切换。固定尺寸的下限是内容实际撑开的格子范围，
 /// 由桌面盒窗口通过 <see cref="BoxGridExtentChangedMessage"/> 实时上报。
 /// </summary>
@@ -42,6 +42,8 @@ public sealed partial class BoxSizeSettingsViewModel : LocalizedObservableObject
             this,
             static (recipient, message) =>
                 recipient.ApplyGridExtent(message.BoxId, message.Columns, message.Rows));
+        WeakReferenceMessenger.Default.Register<BoxSizeSettingsViewModel, BoxSizeModeChangedMessage>(
+            this, static (recipient, message) => recipient.OnSizeModeSaved(message));
     }
 
     public BoxViewModel? SelectedBox => _selectedBox;
@@ -49,7 +51,7 @@ public sealed partial class BoxSizeSettingsViewModel : LocalizedObservableObject
     public bool HasSelection => _selectedBox is not null;
 
     /// <summary>
-    /// 跟随主窗口当前选中的收纳盒；不支持固定尺寸的盒型（映射/待办/抽屉）
+    /// 跟随主窗口当前选中的收纳盒；不支持固定尺寸的盒型（待办/抽屉）
     /// 或未选中时置空，设置行随之隐藏。
     /// </summary>
     public void SetTargetBox(BoxViewModel? box)
@@ -200,11 +202,7 @@ public sealed partial class BoxSizeSettingsViewModel : LocalizedObservableObject
             return;
         }
 
-        IsFixedMode = state.IsFixed;
-        FixedColumns = state.Columns;
-        FixedRows = state.Rows;
-
-        OnPropertyChanged(nameof(ModeSummary));
+        DisplayState(state);
         try
         {
             await _settings.SetSettingAsync(
@@ -245,12 +243,27 @@ public sealed partial class BoxSizeSettingsViewModel : LocalizedObservableObject
             return;
         }
 
-        var state = BoxSizeModeState.Parse(saved);
+        DisplayState(BoxSizeModeState.Parse(saved));
+    }
 
+    private void OnSizeModeSaved(BoxSizeModeChangedMessage message)
+    {
+        if (_selectedBox?.Id != message.BoxId)
+        {
+            return;
+        }
+
+        // 桌面拖动保存后，不能再让选中时尚未返回的旧读取覆盖新尺寸。
+        ++_stateVersion;
+        DisplayState(new BoxSizeModeState(message.IsFixed, message.Columns, message.Rows));
+    }
+
+    private void DisplayState(BoxSizeModeState state)
+    {
         IsFixedMode = state.IsFixed;
         FixedColumns = state.Columns;
         FixedRows = state.Rows;
-        _appliedStateVersion = version;
+        _appliedStateVersion = _stateVersion;
 
         OnPropertyChanged(nameof(ModeSummary));
         OnPropertyChanged(nameof(ExtentHint));

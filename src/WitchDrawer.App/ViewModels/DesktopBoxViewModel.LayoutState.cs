@@ -1,6 +1,8 @@
 using System.ComponentModel;
 using System.Globalization;
+using CommunityToolkit.Mvvm.Messaging;
 using WitchDrawer.App.Infrastructure;
+using WitchDrawer.App.Messages;
 using WitchDrawer.Core.Models;
 
 namespace WitchDrawer.App.ViewModels;
@@ -69,6 +71,7 @@ public sealed partial class DesktopBoxViewModel
             }
 
             OnPropertyChanged(nameof(IsGridMode));
+            NotifyResizeHandlesChanged();
             OnPropertyChanged(nameof(HeaderRowHeight));
             HideDragPreview();
             UpdateItemIconSizes();
@@ -151,6 +154,66 @@ public sealed partial class DesktopBoxViewModel
         return Math.Clamp(candidate, MinimumMappingListWidth, MaximumMappingListWidth);
     }
 
+    internal static string GetMappingListHeightSettingKey(Guid boxId) => $"MappingListHeight:{boxId:N}";
+
+    internal void ResizeMappingListHeight(double height)
+    {
+        if (!IsMappingBox) return;
+
+        var row = Math.Max(1, LayoutSettings.MappingListRowHeight);
+        var max = LayoutSettings.MappingListMaxHeight;
+        var snapped = double.NaN;
+        if (double.IsFinite(height))
+        {
+            // 上限含额外内边距，不一定是整行；保存后重开不能再向下吸附一次。
+            snapped = height >= max ? max : Math.Clamp(
+                Math.Round(height / row) * row, LayoutSettings.MappingListMinHeight, max);
+        }
+        SetProperty(ref _mappingListHeight, snapped, nameof(MappingListHeight));
+    }
+
+    internal async Task LoadMappingListHeightAsync(StartupSettingsSnapshot? snapshot = null)
+    {
+        if (!IsMappingBox) return;
+
+        try
+        {
+            var saved = await ReadSettingAsync(GetMappingListHeightSettingKey(BoxId), snapshot);
+            ResizeMappingListHeight(double.TryParse(saved, NumberStyles.Float,
+                CultureInfo.InvariantCulture, out var height) && height > 0 ? height : double.NaN);
+        }
+        catch (Exception exception)
+        {
+            _logger.Error(exception, "Failed to load mapping list height.");
+        }
+    }
+
+    internal async Task CompleteListHeightResizeAsync(double originalHeight, bool canceled)
+    {
+        var height = MappingListHeight;
+        if (!IsMappingBox || height.Equals(originalHeight)) return;
+
+        if (canceled)
+        {
+            ResizeMappingListHeight(originalHeight);
+            return;
+        }
+
+        try
+        {
+            var key = GetMappingListHeightSettingKey(BoxId);
+            if (double.IsNaN(height))
+                await _drawerService.DeleteSettingAsync(key);
+            else
+                await _drawerService.SetSettingAsync(key, height.ToString("R", CultureInfo.InvariantCulture));
+        }
+        catch (Exception exception)
+        {
+            if (MappingListHeight.Equals(height)) ResizeMappingListHeight(originalHeight);
+            _logger.Error(exception, "Failed to save mapping list height.");
+        }
+    }
+
     private async Task MoveMappingListItemWithinBoxAsync(
         DrawerItemViewModel item,
         int targetIndex)
@@ -199,10 +262,56 @@ public sealed partial class DesktopBoxViewModel
         UpdateGridCanvasSize();
     }
 
-    /// <summary>
-    /// 应用尺寸模式（不触发持久化；持久化由设置页 ViewModel 负责）。
-    /// </summary>
-    public void ApplySizeMode(BoxSizeModeState state)
+    internal void ResizeFixedGrid(double width, double height)
+    {
+        if (!ShowFixedResizeHandle || !double.IsFinite(width) || !double.IsFinite(height)) return;
+
+        var columns = (int)Math.Clamp(Math.Round(width / Math.Max(1, LayoutSettings.ItemSlotWidth)),
+            BoxSizeModeState.MinCells, BoxSizeModeState.MaxColumns);
+        var rows = (int)Math.Clamp(Math.Round(height / Math.Max(1, LayoutSettings.ItemSlotHeight)),
+            BoxSizeModeState.MinCells, BoxSizeModeState.MaxRows);
+        columns = Math.Max(columns, OccupiedColumns);
+        rows = Math.Max(rows, OccupiedRows);
+        if (columns > BoxSizeModeState.MaxColumns || rows > BoxSizeModeState.MaxRows
+            || (IsFixedSize && columns == SizeMode.Columns && rows == SizeMode.Rows)) return;
+
+        SetSizeMode(new BoxSizeModeState(true, columns, rows), preview: true);
+    }
+
+    internal async Task CompleteGridResizeAsync(BoxSizeModeState originalMode, bool canceled)
+    {
+        var mode = SizeMode;
+        if (!SupportsFixedSize || mode == originalMode) return;
+
+        if (canceled)
+        {
+            // 起点可能是自适应；不能只按旧像素尺寸重建固定网格。
+            ApplySizeMode(originalMode);
+            return;
+        }
+
+        try
+        {
+            await _drawerService.SetSettingAsync(BoxViewModel.GetSizeModeSettingKey(BoxId), mode.Serialize());
+        }
+        catch (Exception exception)
+        {
+            if (SizeMode == mode) ApplySizeMode(originalMode);
+            _logger.Error(exception, "Failed to save desktop grid size.");
+            return;
+        }
+
+        if (SizeMode == mode)
+        {
+            WeakReferenceMessenger.Default.Send(
+                new BoxSizeModeChangedMessage(BoxId, mode.IsFixed, mode.Columns, mode.Rows));
+        }
+    }
+
+    /// <summary>仅更新当前视图；拖动结束或设置页确认后再持久化。</summary>
+    public void ApplySizeMode(BoxSizeModeState state) => SetSizeMode(state, preview: false);
+
+    private void SetSizeMode(BoxSizeModeState state, bool preview)
     {
         var normalized = SupportsFixedSize && state.IsFixed
             ? new BoxSizeModeState(
@@ -221,7 +330,11 @@ public sealed partial class DesktopBoxViewModel
         OnPropertyChanged(nameof(GridViewportWidth));
         OnPropertyChanged(nameof(GridViewportHeight));
         OnPropertyChanged(nameof(FixedCapacity));
-        UpdateGridCanvasSize();
+        // 仅手柄预览可以复用占用范围；加载、回滚或外部切换模式时重新核对内容。
+        if (preview)
+            UpdateCanvasDimensions(OccupiedColumns, OccupiedRows);
+        else
+            UpdateGridCanvasSize();
     }
 
     private async Task<string?> ReadSettingAsync(string key, StartupSettingsSnapshot? snapshot)
@@ -296,6 +409,13 @@ public sealed partial class DesktopBoxViewModel
         OnPropertyChanged(nameof(IsHeaderVisible));
         OnPropertyChanged(nameof(HeaderRowHeight));
         OnPropertyChanged(nameof(ContentRowHeight));
+        NotifyResizeHandlesChanged();
+    }
+
+    private void NotifyResizeHandlesChanged()
+    {
+        OnPropertyChanged(nameof(ShowFixedResizeHandle));
+        OnPropertyChanged(nameof(ShowListHeightResizeHandle));
     }
 
     public async Task SaveRollUpStateAsync()
@@ -346,6 +466,11 @@ public sealed partial class DesktopBoxViewModel
         // position or request icon size updates while the appearance slider moves.
         if (e.PropertyName is nameof(DesktopBoxLayoutSettings.ItemCornerRadius)
             or nameof(DesktopBoxLayoutSettings.IconCornerRadius)) return;
+
+        if (e.PropertyName == nameof(DesktopBoxLayoutSettings.MappingListRowHeight))
+        {
+            ResizeMappingListHeight(MappingListHeight);
+        }
 
         if (e.PropertyName == nameof(DesktopBoxLayoutSettings.MappingListWidth)
             && !_hasCustomMappingListWidth)

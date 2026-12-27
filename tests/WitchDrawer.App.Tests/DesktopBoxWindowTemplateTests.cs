@@ -320,6 +320,8 @@ public sealed class DesktopBoxWindowTemplateTests
             element => (string?)element.Attribute(XamlNamespace + "Name") == "MappingListInsertionIndicator");
 
         Assert.Equal("{Binding MappingListWidth}", (string?)fileList.Attribute("Width"));
+        Assert.Equal("{Binding MappingListHeight}", (string?)fileList.Attribute("Height"));
+        Assert.Equal("{Binding LayoutSettings.MappingListMaxHeight}", (string?)fileList.Attribute("MaxHeight"));
         Assert.Equal("Right", (string?)thumb.Attribute("HorizontalAlignment"));
         Assert.Equal("SizeWE", (string?)thumb.Attribute("Cursor"));
         Assert.Equal("OnMappingListResizeStarted", (string?)thumb.Attribute("DragStarted"));
@@ -330,6 +332,21 @@ public sealed class DesktopBoxWindowTemplateTests
         Assert.DoesNotContain(
             thumb.Descendants(PresentationNamespace + "Border"),
             element => (string?)element.Attribute(XamlNamespace + "Name") == "ResizeLine");
+    }
+
+    [Theory]
+    [InlineData("FixedGridResizeThumb", "SizeNWSE", "ShowFixedResizeHandle")]
+    [InlineData("MappingListHeightResizeThumb", "SizeNS", "ShowListHeightResizeHandle")]
+    public void ResizeThumb_UsesModeSpecificVisibilityAndSharedGesture(string name, string cursor, string visibility)
+    {
+        var document = XDocument.Load(GetDesktopBoxWindowXamlPath());
+        var thumb = Assert.Single(document.Descendants(PresentationNamespace + "Thumb"),
+            element => (string?)element.Attribute(XamlNamespace + "Name") == name);
+        Assert.Equal(cursor, (string?)thumb.Attribute("Cursor"));
+        Assert.Contains(visibility, (string?)thumb.Attribute("Visibility"));
+        Assert.Equal("OnBoxResizeStarted", (string?)thumb.Attribute("DragStarted"));
+        Assert.Equal("OnBoxResizeDelta", (string?)thumb.Attribute("DragDelta"));
+        Assert.Equal("OnBoxResizeCompleted", (string?)thumb.Attribute("DragCompleted"));
     }
 
     [Fact]

@@ -610,6 +610,41 @@ public sealed class PluginRuntimeTests : IDisposable
     });
 
     [Fact]
+    public Task DesktopAlignment_ResizingShowsOnlyActiveGuidesAndIgnoresHiddenWindows() => OnStaAsync(async () =>
+    {
+        var alignment = new DesktopAlignment();
+        var source = new Window { Width = 328, Height = 348, Opacity = 0, ShowActivated = false, ShowInTaskbar = false };
+        var target = new Window { Width = 180, Height = 150, Opacity = 0, ShowActivated = false, ShowInTaskbar = false };
+        var bounds = new Rect(100, 100, 328, 348);
+        alignment.Register(source, () => bounds);
+        alignment.Register(target, () => new Rect(290, 330, 180, 150));
+        try
+        {
+            source.Show();
+            target.Show();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            var corner = new TodoResize("Corner", new Size(310, 300), bounds, new DpiScale(1, 1));
+            var proposed = corner.Propose(40, 30);
+            var snap = alignment.PreviewResize(source, proposed, corner.Limits, default);
+            Assert.Equal(new Size(352, 332), corner.Resolve(proposed, snap));
+            Assert.Equal(2, VisibleGuides().Count());
+
+            var right = new TodoResize("Right", corner.Original, bounds, new DpiScale(1, 1));
+            alignment.PreviewResize(source, right.Propose(40, 30), right.Limits, default);
+            Assert.Single(VisibleGuides());
+            alignment.HideGuides();
+            Assert.Empty(VisibleGuides());
+
+            target.Hide();
+            alignment.PreviewResize(source, proposed, corner.Limits, snap);
+            Assert.Empty(VisibleGuides());
+            alignment.PreviewResize(source, bounds, corner.Limits, snap);
+            Assert.Empty(VisibleGuides());
+        }
+        finally { source.Close(); target.Close(); }
+    });
+
+    [Fact]
     public Task DesktopAlignmentPreviewsAndSnapsWidgetsBeforeSavingOnlyTheFinalPosition() => OnStaAsync(async () =>
     {
         var alignment = new DesktopAlignment();
@@ -654,11 +689,11 @@ public sealed class PluginRuntimeTests : IDisposable
             Assert.Empty(VisibleGuides());
         }
         finally { moving.ForceClose(); target.ForceClose(); }
-
-        static IEnumerable<GuideLineWindow> VisibleGuides() => PresentationSource.CurrentSources
-            .OfType<System.Windows.Interop.HwndSource>().Where(s => s.CheckAccess() && !s.IsDisposed)
-            .Select(s => s.RootVisual).OfType<GuideLineWindow>().Where(guide => guide.IsVisible);
     });
+
+    private static IEnumerable<GuideLineWindow> VisibleGuides() => PresentationSource.CurrentSources
+        .OfType<System.Windows.Interop.HwndSource>().Where(s => s.CheckAccess() && !s.IsDisposed)
+        .Select(s => s.RootVisual).OfType<GuideLineWindow>().Where(guide => guide.IsVisible);
 
     [Theory]
     [InlineData(false)]
