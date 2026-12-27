@@ -16,6 +16,24 @@ namespace WitchDrawer.App.Tests;
 public sealed class BoxListOperationTests
 {
     [Fact]
+    public Task SilentStart_RegistersHotKeyWithoutCreatingTheControlCenter() => RunAsync((viewModel, drawer, logger) =>
+    {
+        var window = new MainWindow(viewModel, () => throw new InvalidOperationException(),
+            logger, new QuickPanelHotKeySettingsStore(drawer.Settings), silentStart: true);
+        try
+        {
+            window.InitializeMessageSource(QuickPanelHotKey.Default);
+            Assert.Null(window.Content);
+            Assert.DoesNotContain(logger.Errors, error => error is NullReferenceException);
+            return Task.CompletedTask;
+        }
+        finally
+        {
+            window.ForceClose();
+        }
+    });
+
+    [Fact]
     public Task ReorderBoxAsync_KeepsTheSidebarSelection() => RunAsync(async (viewModel, drawer, _) =>
     {
         while (viewModel.Boxes.Count < 3) await viewModel.CreateDrawerBoxCommand.ExecuteAsync(null);

@@ -183,6 +183,8 @@ public partial class MainWindow
     private void UpdateHotKeyUi(string statusText)
     {
         _hotKeyStatus = statusText;
+        // Silent startup registers the hotkey before the control center has any XAML.
+        if (TitleHotKeyHint is null) return;
         TitleHotKeyText.Text = _quickPanelHotKey.DisplayText;
         // Do not advertise a shortcut that another app holds.
         TitleHotKeyHint.Visibility = _isHotKeyRegistered ? Visibility.Visible : Visibility.Collapsed;

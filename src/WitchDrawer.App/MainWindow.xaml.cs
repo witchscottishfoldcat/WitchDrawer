@@ -478,6 +478,7 @@ public partial class MainWindow : Window
     private void InitializeCenter()
     {
         InitializeComponent();
+        UpdateHotKeyUi(_hotKeyStatus);
         BoxToolbar.Logger = _logger;
         BoxToolbar.ReopenBoxRequested += (_, id) => ReopenBoxRequested?.Invoke(this, id);
         BoxToolbar.RecallBoxToScreenCenterRequested += (_, id) => RecallBoxToScreenCenterRequested?.Invoke(this, id);

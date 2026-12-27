@@ -155,15 +155,21 @@ public sealed class UpdateViewModelTests
     }
 
     [Fact]
-    public async Task MissingChecksum_ExplainsWhyTheUpdateWasNotInstalled()
+    public async Task MissingChecksum_ExplainsFailureWithoutAskingToInstall()
     {
         using var handler = new ReleaseHandler { ChecksumStatus = HttpStatusCode.ServiceUnavailable };
         using var client = new HttpClient(handler);
         using var installer = new TestInstaller();
-        var viewModel = CreateViewModel(client, installer, _ => Task.FromResult(true));
+        var confirmations = 0;
+        var viewModel = CreateViewModel(client, installer, _ =>
+        {
+            confirmations++;
+            return Task.FromResult(true);
+        });
 
         await viewModel.CheckForUpdateCommand.ExecuteAsync(null);
 
+        Assert.Equal(0, confirmations);
         Assert.Equal("无法获取更新包的校验信息，未安装更新，请稍后重试", viewModel.UpdateStatusText);
         Assert.True(viewModel.CheckForUpdateCommand.CanExecute(null));
         Assert.Equal(0, handler.Downloads);
