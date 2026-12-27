@@ -46,6 +46,14 @@ public partial class ConfirmationWindow : Window
         PublicDesktopWarning.Visibility = fromPublicDesktop ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    internal void ShowDetails(string title, string details)
+    {
+        if (string.IsNullOrWhiteSpace(details)) return;
+        DetailsTitle.Text = title;
+        Details.Text = details;
+        DetailsPanel.Visibility = Visibility.Visible;
+    }
+
     private void OnHeaderMouseDown(object sender, MouseButtonEventArgs e)
     {
         if (e.LeftButton == MouseButtonState.Pressed) DragMove();

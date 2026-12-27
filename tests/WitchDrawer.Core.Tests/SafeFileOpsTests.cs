@@ -561,6 +561,64 @@ public sealed class SafeFileOpsTests
     }
 
     [Fact]
+    public async Task Move_SameVolumeFileInUse_FailsWithoutCopyingIt()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        using var workspace = new TempWorkspace();
+        var source = workspace.WriteFile("in-use.txt", "payload");
+        var targetDirectory = workspace.CreateDirectory("target");
+        var created = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var sentinelSeen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var watcher = new FileSystemWatcher(targetDirectory);
+        watcher.Created += (_, args) =>
+        {
+            if (args.Name == "sentinel") sentinelSeen.TrySetResult();
+            else created.Enqueue(args.Name!);
+        };
+        watcher.EnableRaisingEvents = true;
+
+        using (new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            Assert.Throws<IOException>(() => SafeFileOps.Move(
+                source, Path.Combine(targetDirectory, "in-use.txt"), isDirectory: false));
+        }
+
+        // Events arrive in order, so seeing the sentinel proves no copy was started before it.
+        File.WriteAllText(Path.Combine(targetDirectory, "sentinel"), string.Empty);
+        await sentinelSeen.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Empty(created);
+        Assert.Equal("payload", File.ReadAllText(source));
+    }
+
+    [Fact]
+    public void Move_SameVolumeFileInUse_StopsIfRetryCannotVerifyTheSource()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        using var workspace = new TempWorkspace();
+        var source = workspace.WriteFile("brief.txt", "payload");
+        var target = Path.Combine(workspace.Root, "moved.txt");
+        using var held = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var guard = new ChangedSource(held);
+        var error = Assert.Throws<IOException>(() => SafeFileOps.Move(source, target, false,
+            openRenameSource: _ => guard));
+        Assert.Equal("source changed", error.Message);
+        Assert.True(guard.Disposed);
+        Assert.Equal("payload", File.ReadAllText(source));
+        Assert.False(File.Exists(target));
+    }
+
+    private sealed class ChangedSource(FileStream held) : WitchDrawer.Core.Abstractions.IRenameSource
+    {
+        public bool Disposed { get; private set; }
+        public bool TryRename(string destinationPath, Action validateBeforeRename)
+        {
+            held.Dispose(); // A copy fallback here would wrongly consume the now-unlocked source.
+            throw new IOException("source changed");
+        }
+        public void Dispose() => Disposed = true;
+    }
+
+    [Fact]
     public void CopyThenDelete_SourceDeleteFails_RollbackRemovesReadOnlyCopy()
     {
         // 源被占用（无法删除）时回滚必须连只读副本一起清掉，否则目标位置残留重复文件。

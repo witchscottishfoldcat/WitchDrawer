@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Net.Http.Json;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -15,6 +16,8 @@ public sealed class UpdateService
     private const string GitHubOwner = "witchscottishfoldcat";
     private const string GitHubRepo = "WitchDrawer";
     private const string GitHubRepoApiUrl = $"https://api.github.com/repos/{GitHubOwner}/{GitHubRepo}/releases/latest";
+    private const string GitHubReleaseListApiUrl = $"https://api.github.com/repos/{GitHubOwner}/{GitHubRepo}/releases?per_page=30";
+    private static readonly TimeSpan ReleaseListTimeout = TimeSpan.FromSeconds(10);
     private const string GitHubReleasePageUrl = $"https://github.com/{GitHubOwner}/{GitHubRepo}/releases/latest";
     private const string VersionTagPrefix = "v";
     private const string UpdateRootFolderName = "WitchDrawerUpdate";
@@ -77,13 +80,7 @@ public sealed class UpdateService
                 throw new InvalidDataException("The update response does not contain a release version.");
             }
 
-            var tagText = response.TagName;
-            if (tagText.StartsWith(VersionTagPrefix, StringComparison.OrdinalIgnoreCase))
-            {
-                tagText = tagText[VersionTagPrefix.Length..];
-            }
-
-            if (!Version.TryParse(tagText, out var remoteVersion))
+            if (!TryParseTag(response.TagName, out var remoteVersion))
             {
                 throw new InvalidDataException($"The update release version is invalid: {response.TagName}");
             }
@@ -96,11 +93,15 @@ public sealed class UpdateService
                 downloadUrl = string.IsNullOrEmpty(response.HtmlUrl) ? GitHubReleasePageUrl : response.HtmlUrl;
             }
 
+            var releaseNotes = hasUpdate
+                ? await GetReleaseNotesAsync(response, remoteVersion, currentVersion, cancellationToken).ConfigureAwait(false)
+                : string.Empty;
+
             return new UpdateCheckResult
             {
                 HasUpdate = hasUpdate,
                 LatestVersion = remoteVersion,
-                ReleaseNotes = TruncateReleaseNotes(response.Body, 500),
+                ReleaseNotes = releaseNotes,
                 DownloadUrl = downloadUrl,
                 ExpectedSha256 = expectedSha256
             };
@@ -136,6 +137,12 @@ public sealed class UpdateService
             if (!IsAllowedDownloadUrl(downloadUrl))
             {
                 _logger.Info($"Rejected update download URL: {downloadUrl}");
+                return false;
+            }
+
+            if (string.IsNullOrWhiteSpace(expectedSha256))
+            {
+                _logger.Info("Rejected an update without a published SHA-256.");
                 return false;
             }
 
@@ -183,19 +190,12 @@ public sealed class UpdateService
 
             idle.CancelAfter(Timeout.InfiniteTimeSpan);
             cancellationToken.ThrowIfCancellationRequested();
-            if (!string.IsNullOrWhiteSpace(expectedSha256))
+            var actualHash = await ComputeSha256HexAsync(zipPath, deadline.Token).ConfigureAwait(false);
+            if (!string.Equals(actualHash, expectedSha256, StringComparison.OrdinalIgnoreCase))
             {
-                var actualHash = await ComputeSha256HexAsync(zipPath, deadline.Token).ConfigureAwait(false);
-                if (!string.Equals(actualHash, expectedSha256, StringComparison.OrdinalIgnoreCase))
-                {
-                    _logger.Info($"Update hash mismatch. expected={expectedSha256} actual={actualHash}");
-                    TryDeleteDirectory(tempRoot);
-                    return false;
-                }
-            }
-            else
-            {
-                _logger.Info("Update asset has no published SHA-256; continuing with URL allowlist only.");
+                _logger.Info($"Update hash mismatch. expected={expectedSha256} actual={actualHash}");
+                TryDeleteDirectory(tempRoot);
+                return false;
             }
 
             await Task.Run(() =>
@@ -455,6 +455,15 @@ public sealed class UpdateService
 
     private async Task<string?> TryResolveSha256Async(List<GitHubAsset> assets, GitHubAsset packageAsset, CancellationToken cancellationToken)
     {
+        // GitHub computes this digest itself, which also saves a request.
+        const string digestPrefix = "sha256:";
+        if (packageAsset.Digest is { } digest
+            && digest.StartsWith(digestPrefix, StringComparison.OrdinalIgnoreCase)
+            && Sha256HexRegex.IsMatch(digest[digestPrefix.Length..]))
+        {
+            return digest[digestPrefix.Length..].ToLowerInvariant();
+        }
+
         var companion = assets.FirstOrDefault(asset =>
             asset.Name.Equals(packageAsset.Name + ".sha256", StringComparison.OrdinalIgnoreCase)
             || asset.Name.Equals(packageAsset.Name + ".sha256.txt", StringComparison.OrdinalIgnoreCase));
@@ -565,21 +574,52 @@ public sealed class UpdateService
         return false;
     }
 
-    private static string TruncateReleaseNotes(string? body, int maxLength)
+    private static bool TryParseTag(string? tag, [NotNullWhen(true)] out Version? version)
     {
-        if (string.IsNullOrEmpty(body))
+        var text = tag ?? string.Empty;
+        if (text.StartsWith(VersionTagPrefix, StringComparison.OrdinalIgnoreCase))
         {
-            return string.Empty;
+            text = text[VersionTagPrefix.Length..];
         }
 
-        var clean = body.Replace("\r\n", "\n").Trim();
+        return Version.TryParse(text, out version);
+    }
 
-        if (clean.Length <= maxLength)
+    /// <summary>
+    /// Collects the notes of every release the user would skip over. The list is optional:
+    /// if it cannot be read, the notes of the latest release are still shown.
+    /// </summary>
+    private async Task<string> GetReleaseNotesAsync(GitHubReleaseResponse latest, Version latestVersion,
+        Version currentVersion, CancellationToken cancellationToken)
+    {
+        var releases = new List<(Version Version, string? Body)> { (latestVersion, latest.Body) };
+        try
         {
-            return clean;
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(ReleaseListTimeout);
+            var published = await _httpClient.GetFromJsonAsync<List<GitHubReleaseResponse>>(
+                GitHubReleaseListApiUrl, timeout.Token).ConfigureAwait(false);
+            foreach (var release in published ?? [])
+            {
+                if (!release.Draft && !release.Prerelease
+                    && TryParseTag(release.TagName, out var version)
+                    && IsNewerVersion(version, currentVersion)
+                    && IsNewerVersion(latestVersion, version))
+                {
+                    releases.Add((version, release.Body));
+                }
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            _logger.Error(exception, "Failed to read earlier release notes; showing the latest release only.");
         }
 
-        return clean[..maxLength] + "...";
+        return ReleaseNotesFormatter.Format(releases.OrderByDescending(release => release.Version).ToList());
     }
 
     private sealed class GitHubReleaseResponse
@@ -593,6 +633,12 @@ public sealed class UpdateService
         [JsonPropertyName("html_url")]
         public string HtmlUrl { get; init; } = string.Empty;
 
+        [JsonPropertyName("draft")]
+        public bool Draft { get; init; }
+
+        [JsonPropertyName("prerelease")]
+        public bool Prerelease { get; init; }
+
         [JsonPropertyName("assets")]
         public List<GitHubAsset>? Assets { get; init; }
     }
@@ -604,5 +650,8 @@ public sealed class UpdateService
 
         [JsonPropertyName("browser_download_url")]
         public string BrowserDownloadUrl { get; init; } = string.Empty;
+
+        [JsonPropertyName("digest")]
+        public string? Digest { get; init; }
     }
 }

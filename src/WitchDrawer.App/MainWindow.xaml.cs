@@ -380,7 +380,10 @@ public partial class MainWindow : Window
         if (message == WmHotKey && wParam.ToInt32() == QuickPanelHotKeyId)
         {
             handled = true;
-            _ = Dispatcher.InvokeAsync(async () => await GetQuickPanel().ToggleAsync());
+            FireAndForget.Run(
+                Dispatcher.InvokeAsync(() => GetQuickPanel().ToggleAsync()).Task.Unwrap(),
+                _logger,
+                "Failed to toggle the quick panel.");
         }
 
         return nint.Zero;
@@ -475,6 +478,7 @@ public partial class MainWindow : Window
     private void InitializeCenter()
     {
         InitializeComponent();
+        UpdateHotKeyUi(_hotKeyStatus);
         BoxToolbar.Logger = _logger;
         BoxToolbar.ReopenBoxRequested += (_, id) => ReopenBoxRequested?.Invoke(this, id);
         BoxToolbar.RecallBoxToScreenCenterRequested += (_, id) => RecallBoxToScreenCenterRequested?.Invoke(this, id);

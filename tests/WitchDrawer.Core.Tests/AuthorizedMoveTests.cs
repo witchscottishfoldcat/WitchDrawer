@@ -241,7 +241,7 @@ public sealed class AuthorizedMoveTests : IDisposable
     public void Dispose()
     {
         RestorePermissions();
-        _root.Delete(recursive: true);
+        TempDirectoryCleanup.Delete(_root.FullName);
     }
 
     private sealed class TestMover : IAuthorizedFileMover

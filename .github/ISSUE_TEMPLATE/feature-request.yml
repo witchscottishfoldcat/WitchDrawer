@@ -1,0 +1,16 @@
+name: 功能建议 / Feature request
+description: 希望增加或改进的功能。
+title: "[Feature] "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes: {label: 使用场景和遇到的问题 / Problem, description: "说明在什么情况下需要它，现在是怎么做的。"}
+    validations: {required: true}
+  - type: textarea
+    id: proposal
+    attributes: {label: 希望的效果 / Proposal}
+    validations: {required: true}
+  - type: textarea
+    id: extra
+    attributes: {label: 补充说明 / Additional context, description: "截图、草图或其他软件的类似功能。"}

@@ -89,6 +89,8 @@ public sealed partial class MainViewModel : ObservableObject, IBoxContentRefresh
             new AsyncRelayCommand<BoxVisualStyleOption?>(
                 SetSelectedBoxVisualStyleAsync,
                 option => option is not null && SelectedBox?.CanSelectVisualStyle == true);
+        SetSelectedBoxSortModeCommand =
+            new AsyncRelayCommand<DrawerItemSortMode>(SetSelectedBoxSortModeAsync);
         ToggleSelectedBoxPositionLockCommand =
             new AsyncRelayCommand(
                 ToggleSelectedBoxPositionLockAsync,
@@ -136,6 +138,9 @@ public sealed partial class MainViewModel : ObservableObject, IBoxContentRefresh
 
     public event EventHandler<BoxesChangedEventArgs>? BoxesChanged;
 
+    /// <summary>Raised with a message for the user when a deleted box left files behind.</summary>
+    public event EventHandler<string>? LeftoverFilesFound;
+
     public ResettableObservableCollection<BoxViewModel> Boxes { get; } = [];
 
     public ResettableObservableCollection<DrawerItemViewModel> Items { get; } = [];
@@ -169,6 +174,8 @@ public sealed partial class MainViewModel : ObservableObject, IBoxContentRefresh
     public IAsyncRelayCommand<BoxVisualStyleOption?> CreateStyledNormalBoxCommand { get; }
 
     public IAsyncRelayCommand<BoxVisualStyleOption?> SetSelectedBoxVisualStyleCommand { get; }
+
+    public IAsyncRelayCommand<DrawerItemSortMode> SetSelectedBoxSortModeCommand { get; }
 
     public IAsyncRelayCommand ToggleSelectedBoxPositionLockCommand { get; }
 

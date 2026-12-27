@@ -154,6 +154,28 @@ public sealed class UpdateViewModelTests
         Assert.Equal(2, handler.Checks);
     }
 
+    [Fact]
+    public async Task MissingChecksum_ExplainsFailureWithoutAskingToInstall()
+    {
+        using var handler = new ReleaseHandler { ChecksumStatus = HttpStatusCode.ServiceUnavailable };
+        using var client = new HttpClient(handler);
+        using var installer = new TestInstaller();
+        var confirmations = 0;
+        var viewModel = CreateViewModel(client, installer, _ =>
+        {
+            confirmations++;
+            return Task.FromResult(true);
+        });
+
+        await viewModel.CheckForUpdateCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, confirmations);
+        Assert.Equal("无法获取更新包的校验信息，未安装更新，请稍后重试", viewModel.UpdateStatusText);
+        Assert.True(viewModel.CheckForUpdateCommand.CanExecute(null));
+        Assert.Equal(0, handler.Downloads);
+        Assert.Equal(0, installer.Calls);
+    }
+
     private static UpdateViewModel CreateViewModel(HttpClient client, IUpdateInstaller installer,
         Func<UpdateCheckResult, Task<bool>> confirm, Func<Task>? shutdown = null) =>
         new(new UpdateService(NullAppLogger.Instance, installer, client), NullAppLogger.Instance,
@@ -182,6 +204,7 @@ public sealed class UpdateViewModelTests
         public TaskCompletionSource DownloadRelease { get; } = Signal();
         public HttpStatusCode CheckStatus { get; set; } = HttpStatusCode.OK;
         public HttpStatusCode DownloadStatus { get; set; } = HttpStatusCode.OK;
+        public HttpStatusCode ChecksumStatus { get; set; } = HttpStatusCode.OK;
         public int Checks;
         public int Downloads;
 
@@ -190,6 +213,9 @@ public sealed class UpdateViewModelTests
         {
             if (request.RequestUri!.Host == "api.github.com")
             {
+                if (!request.RequestUri.AbsolutePath.EndsWith("/latest", StringComparison.Ordinal))
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("[]") };
+
                 Interlocked.Increment(ref Checks);
                 return new HttpResponseMessage(CheckStatus)
                 {
@@ -206,7 +232,7 @@ public sealed class UpdateViewModelTests
             }
 
             if (request.RequestUri.AbsolutePath.EndsWith(".sha256", StringComparison.Ordinal))
-                return new HttpResponseMessage(HttpStatusCode.OK)
+                return new HttpResponseMessage(ChecksumStatus)
                 {
                     Content = new StringContent(Convert.ToHexString(SHA256.HashData(_package)) + "  " + PackageName)
                 };

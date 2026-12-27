@@ -32,25 +32,28 @@ public sealed partial class DesktopBoxViewModel
         try
         {
             var uniquePaths = paths.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-            foreach (var path in uniquePaths)
+            await _drawerService.RunBatchAsync(async () =>
             {
-                try
+                foreach (var path in uniquePaths)
                 {
-                    if (IsMappingBox) await _drawerService.ImportPathAsync(BoxId, path);
-                    else await _drawerService.CopyPathToBoxAsync(BoxId, path, capacity: FixedCapacity);
-                    succeeded++;
+                    try
+                    {
+                        if (IsMappingBox) await _drawerService.ImportPathAsync(BoxId, path);
+                        else await _drawerService.CopyPathToBoxAsync(BoxId, path, capacity: FixedCapacity);
+                        succeeded++;
+                    }
+                    catch (BoxFullException)
+                    {
+                        skipped = uniquePaths.Length - succeeded - failures.Count;
+                        break;
+                    }
+                    catch (Exception exception)
+                    {
+                        _logger.Error(exception, "Failed to paste file into box.");
+                        failures.Add(exception.Message);
+                    }
                 }
-                catch (BoxFullException)
-                {
-                    skipped = uniquePaths.Length - succeeded - failures.Count;
-                    break;
-                }
-                catch (Exception exception)
-                {
-                    _logger.Error(exception, "Failed to paste file into box.");
-                    failures.Add(exception.Message);
-                }
-            }
+            });
             await RefreshAfterCommitAsync();
             var operation = IsMappingBox ? Strings.Get("Referenced") : Strings.Get("Copy");
             var result = failures.Count == 0

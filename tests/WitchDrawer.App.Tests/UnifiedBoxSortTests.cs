@@ -139,6 +139,38 @@ public sealed class UnifiedBoxSortTests
     }
 
     [Fact]
+    public async Task SortedMode_KeepsItsColumnCountAfterHidingAndRestarting()
+    {
+        var root = CreateTempRoot();
+        try
+        {
+            var (drawerService, repository) = await CreateDrawerServiceAsync(root);
+            var box = await drawerService.CreateBoxAsync("普通盒", BoxType.Normal);
+            for (var index = 0; index < 7; index++)
+                await drawerService.ImportPathAsync(box.Id, CreateSourceFile(root, $"{index}.txt"), index % 6, index / 6);
+
+            var viewModel = CreateViewModel(box, drawerService, repository);
+            await viewModel.LoadAsync();
+            viewModel.ApplyDrawerSortMode(DrawerItemSortMode.Name);
+            await viewModel.LoadAsync();
+            Assert.Equal(5, viewModel.Items.Max(item => item.GridColumn));
+
+            viewModel.ReleaseHiddenWindowItems();
+            await viewModel.LoadAsync();
+            Assert.Equal(5, viewModel.Items.Max(item => item.GridColumn));
+
+            var restarted = CreateViewModel(box, drawerService, repository);
+            restarted.ApplyDrawerSortMode(DrawerItemSortMode.Name);
+            await restarted.LoadAsync();
+            Assert.Equal(5, restarted.Items.Max(item => item.GridColumn));
+        }
+        finally
+        {
+            CleanupTempRoot(root);
+        }
+    }
+
+    [Fact]
     public async Task SortedMode_SameBoxDropDoesNotRearrange()
     {
         var root = CreateTempRoot();

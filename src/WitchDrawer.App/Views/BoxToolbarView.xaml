@@ -78,7 +78,7 @@
                                               Direction="270" />
                         </Border.Effect>
                         <StackPanel>
-                            <Button Command="{Binding SelectedBox.ApplyDrawerSortModeCommand}"
+                            <Button Command="{Binding SetSelectedBoxSortModeCommand}"
                                     CommandParameter="{x:Static viewModels:DrawerItemSortMode.Free}"
                                     Click="OnDrawerSortOptionClicked"
                                     Style="{StaticResource BoxMenuItemButtonStyle}"
@@ -95,7 +95,7 @@
                                     <TextBlock TextWrapping="Wrap" Grid.Column="1" Text="{loc:Text Free}" />
                                 </Grid>
                             </Button>
-                            <Button Command="{Binding SelectedBox.ApplyDrawerSortModeCommand}"
+                            <Button Command="{Binding SetSelectedBoxSortModeCommand}"
                                     CommandParameter="{x:Static viewModels:DrawerItemSortMode.Name}"
                                     Click="OnDrawerSortOptionClicked"
                                     Style="{StaticResource BoxMenuItemButtonStyle}"
@@ -112,7 +112,7 @@
                                     <TextBlock TextWrapping="Wrap" Grid.Column="1" Text="{loc:Text Name}" />
                                 </Grid>
                             </Button>
-                            <Button Command="{Binding SelectedBox.ApplyDrawerSortModeCommand}"
+                            <Button Command="{Binding SetSelectedBoxSortModeCommand}"
                                     CommandParameter="{x:Static viewModels:DrawerItemSortMode.Size}"
                                     Click="OnDrawerSortOptionClicked"
                                     Style="{StaticResource BoxMenuItemButtonStyle}"
@@ -129,7 +129,7 @@
                                     <TextBlock TextWrapping="Wrap" Grid.Column="1" Text="{loc:Text Size}" />
                                 </Grid>
                             </Button>
-                            <Button Command="{Binding SelectedBox.ApplyDrawerSortModeCommand}"
+                            <Button Command="{Binding SetSelectedBoxSortModeCommand}"
                                     CommandParameter="{x:Static viewModels:DrawerItemSortMode.ItemType}"
                                     Click="OnDrawerSortOptionClicked"
                                     Style="{StaticResource BoxMenuItemButtonStyle}"
@@ -146,7 +146,7 @@
                                     <TextBlock TextWrapping="Wrap" Grid.Column="1" Text="{loc:Text Type}" />
                                 </Grid>
                             </Button>
-                            <Button Command="{Binding SelectedBox.ApplyDrawerSortModeCommand}"
+                            <Button Command="{Binding SetSelectedBoxSortModeCommand}"
                                     CommandParameter="{x:Static viewModels:DrawerItemSortMode.ModifiedDate}"
                                     Click="OnDrawerSortOptionClicked"
                                     Style="{StaticResource BoxMenuItemButtonStyle}"

@@ -130,18 +130,18 @@ public sealed partial class MainViewModel
         }
 
         var originalIndex = Boxes.IndexOf(draggedBox);
-        var originalOrder = Boxes.Select(box => box.Id).ToArray();
-        Boxes.RemoveAt(originalIndex);
-
         var targetIndex = Boxes.IndexOf(targetBox);
         var insertionIndex = insertAfter ? targetIndex + 1 : targetIndex;
-        Boxes.Insert(insertionIndex, draggedBox);
-
-        var reorderedIds = Boxes.Select(box => box.Id).ToArray();
-        if (reorderedIds.SequenceEqual(originalOrder))
+        // Removing the dragged box first shifts every later position by one.
+        if (originalIndex < insertionIndex) insertionIndex--;
+        if (insertionIndex == originalIndex)
         {
             return;
         }
+
+        // Move keeps the sidebar selection; removing and inserting would clear it.
+        Boxes.Move(originalIndex, insertionIndex);
+        var reorderedIds = Boxes.Select(box => box.Id).ToArray();
 
         try
         {
@@ -313,6 +313,21 @@ public sealed partial class MainViewModel
         });
     }
 
+    private async Task SetSelectedBoxSortModeAsync(DrawerItemSortMode sortMode)
+    {
+        if (SelectedBox is not { } selectedBox) return;
+        try
+        {
+            await selectedBox.ApplyDrawerSortModeCommand.ExecuteAsync(sortMode);
+        }
+        catch (Exception exception)
+        {
+            // A button has nobody to await the command, so a failed save would end the process.
+            _logger.Error(exception, "Failed to save the box sort mode.");
+            StatusText = exception.Message;
+        }
+    }
+
     private async Task ToggleSelectedBoxPositionLockAsync()
     {
         var selectedBox = SelectedBox;
@@ -385,9 +400,11 @@ public sealed partial class MainViewModel
             return;
         }
 
+        string? leftoverMessage = null;
         await RunBusyAsync(async () =>
         {
             var result = await _drawerService.DeleteBoxAsync(selectedBox.Id);
+            leftoverMessage = result.LeftoverMessage;
 
             var boxes = await _drawerService.GetBoxesAsync();
             var presentedBoxes = await LoadBoxPresentationAsync(boxes);
@@ -412,6 +429,9 @@ public sealed partial class MainViewModel
             StatusText = result.StatusMessage;
             BoxesChanged?.Invoke(this, new(selectedBox.Id));
         });
+
+        // Shown after the operation ends, so an open dialog does not keep the window busy.
+        if (leftoverMessage is not null) LeftoverFilesFound?.Invoke(this, leftoverMessage);
     }
 
     private async Task RenameSelectedBoxAsync(string? newName)

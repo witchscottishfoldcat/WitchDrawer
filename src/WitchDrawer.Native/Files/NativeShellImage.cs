@@ -13,6 +13,9 @@ public sealed class NativeShellImage : SafeHandleZeroOrMinusOneIsInvalid
     }
 
     public bool IsBitmap { get; }
+
+    /// <summary>Drawn from the file extension alone because the item itself could not be read.</summary>
+    public bool IsFallback { get; internal init; }
     protected override bool ReleaseHandle() => IsBitmap ? DeleteObject(handle) : DestroyIcon(handle);
 
     [DllImport("user32.dll")] private static extern bool DestroyIcon(nint icon);

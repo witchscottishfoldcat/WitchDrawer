@@ -25,14 +25,15 @@ public sealed class DrawerService : ISettingsStore
         => _operations.CompleteJournaledOperationAsync(operation);
 
     public DrawerService(AppPaths paths, DrawerRepository repository, BoxChangeNotifier? changes = null,
-        IAuthorizedFileMover? authorizedMover = null)
+        IAuthorizedFileMover? authorizedMover = null, Func<string, IRenameSource?>? openRenameSource = null)
     {
         _paths = paths;
         _repository = repository;
         Settings = new SettingsService(repository);
         Changes = changes ?? new BoxChangeNotifier();
         var storage = new BoxStoragePathResolver(paths);
-        _operations = new FileOperationCoordinator(repository.Items, repository.Journal, paths, storage, authorizedMover, Changes);
+        _operations = new FileOperationCoordinator(repository.Items, repository.Journal, paths, storage,
+            authorizedMover, Changes, openRenameSource);
         _boxes = new BoxService(repository.Boxes, repository.Items, storage);
         _queries = new BoxQueryService(repository.Items, repository.Search, _operations);
         _imports = new FileImportService(repository.Boxes, repository.Items, storage, _operations, Changes);
@@ -148,6 +149,23 @@ public sealed class DrawerService : ISettingsStore
 
     public Task<DrawerItem> GetItemInBoxAsync(Guid boxId, Guid itemId, CancellationToken cancellationToken = default)
         => _commands.GetItemInBoxAsync(boxId, itemId, cancellationToken);
+
+    /// <summary>
+    /// Runs several file operations in a row without reopening the database from scratch for each.
+    /// The work stays on the caller's context; opening and closing the database do not.
+    /// </summary>
+    public async Task RunBatchAsync(Func<Task> work)
+    {
+        var connection = await Task.Run(() => _repository.Journal.OpenIdleConnectionAsync(CancellationToken.None));
+        try
+        {
+            await work();
+        }
+        finally
+        {
+            await Task.Run(connection.Dispose);
+        }
+    }
 
     public Task<DrawerItem> CopyPathToBoxAsync(Guid boxId, string sourcePath, CancellationToken cancellationToken = default,
         int capacity = int.MaxValue)

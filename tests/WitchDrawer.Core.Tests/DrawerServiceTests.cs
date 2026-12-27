@@ -769,6 +769,28 @@ public sealed class DrawerServiceTests
         Assert.False(File.Exists(storedPath));
         Assert.DoesNotContain(boxes, box => box.Id == normalBox.Id);
         Assert.Empty(remainingItems);
+        Assert.Null(result.LeftoverMessage);
+        Assert.False(Directory.Exists(normalBox.StoragePath));
+    }
+
+    [Fact]
+    public async Task DeleteBoxAsync_ReportsAndKeepsFilesThatWereNeverRegistered()
+    {
+        using var workspace = await TestWorkspace.CreateAsync();
+        var source = workspace.CreateSourceFile("source-a", "boxed.txt", "hello");
+        var normalBox = await workspace.GetBoxAsync(BoxType.Normal);
+        await workspace.Service.ImportPathAsync(normalBox.Id, source);
+        var stray = Path.Combine(normalBox.StoragePath!, "stray.txt");
+        File.WriteAllText(stray, "not registered");
+        Directory.CreateDirectory(Path.Combine(normalBox.StoragePath!, "stray-folder"));
+
+        var result = await workspace.Service.DeleteBoxAsync(normalBox.Id);
+
+        Assert.True(result.BoxRemoved);
+        Assert.True(File.Exists(source));
+        Assert.Equal("not registered", File.ReadAllText(stray));
+        Assert.Equal(2, result.LeftoverCount);
+        Assert.Contains(Path.GetFullPath(normalBox.StoragePath!), result.LeftoverMessage);
     }
 
     [Fact]

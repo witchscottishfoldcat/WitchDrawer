@@ -74,6 +74,9 @@
   <data name="UpdateAvailable" xml:space="preserve">
     <value>发现新版本</value>
   </data>
+  <data name="WhatsNew" xml:space="preserve">
+    <value>更新内容</value>
+  </data>
   <data name="ClickToChange" xml:space="preserve">
     <value>点击按钮可修改</value>
   </data>
@@ -700,6 +703,9 @@
   <data name="UpdateDownloadFailed" xml:space="preserve">
     <value>下载更新失败</value>
   </data>
+  <data name="UpdateCannotBeVerified" xml:space="preserve">
+    <value>无法获取更新包的校验信息，未安装更新，请稍后重试</value>
+  </data>
   <data name="UpdateReadyQuitWitchDrawerToFinishUpdating" xml:space="preserve">
     <value>更新已准备就绪，请退出 WitchDrawer 以完成更新</value>
   </data>
@@ -777,6 +783,10 @@
   </data>
   <data name="DeletedRestoredItems" xml:space="preserve">
     <value>已删除 {0}，已还原 {1} 项{2}</value>
+  </data>
+  <data name="UnregisteredFilesWereLeftInTheBoxFolder" xml:space="preserve">
+    <value>盒子已删除，但它的文件夹里还有 {0} 项没有登记过的内容，已原样保留：
+{1}</value>
   </data>
   <data name="TheDestinationIsAlreadyTheCurrentDataFolderNo" xml:space="preserve">
     <value>目标文件夹与当前数据目录相同，无需迁移。</value>

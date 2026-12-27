@@ -62,10 +62,7 @@ public sealed class QuickPanelHotKeyTests
         }
         finally
         {
-            if (Directory.Exists(root))
-            {
-                Directory.Delete(root, recursive: true);
-            }
+            await TestDirectoryCleanup.DeleteAsync(root);
         }
     }
 
@@ -91,10 +88,7 @@ public sealed class QuickPanelHotKeyTests
         }
         finally
         {
-            if (Directory.Exists(root))
-            {
-                Directory.Delete(root, recursive: true);
-            }
+            await TestDirectoryCleanup.DeleteAsync(root);
         }
     }
 }

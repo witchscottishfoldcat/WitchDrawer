@@ -3,7 +3,7 @@ using WitchDrawer.Core.Models;
 namespace WitchDrawer.App.ViewModels;
 
 /// <summary>A snapshot of the grid constraints shared by drag previews and persisted layout.</summary>
-internal readonly record struct BoxItemLayout(BoxSizeModeState SizeMode, int OccupiedColumns)
+internal readonly record struct BoxItemLayout(BoxSizeModeState SizeMode)
 {
     internal bool TryFindFreeSlotInFixedBounds(
         int startColumn,
@@ -40,14 +40,15 @@ internal readonly record struct BoxItemLayout(BoxSizeModeState SizeMode, int Occ
 
     /// <summary>
     /// 自动排序模式的格位分配：按排序后的顺序行优先填充。不写库——仅显示层。
-    /// 自适应模式沿用当前内容列宽（至少 4 列）；固定模式 wrap 到 m 列并钳制在边界内。
+    /// 自适应模式沿用已保存的自由布局列宽（至少 4 列），因此隐藏或重启后列数不变；
+    /// 固定模式 wrap 到 m 列并钳制在边界内。
     /// </summary>
     internal Dictionary<Guid, (int Column, int Row)> AssignSortedGridPositions(
         IReadOnlyList<DrawerItemViewModel> orderedItems)
     {
         var wrapColumns = SizeMode.IsFixed
             ? Math.Max(1, SizeMode.Columns)
-            : Math.Max(4, OccupiedColumns);
+            : Math.Max(4, orderedItems.Select(item => (item.Model.GridColumn ?? 0) + 1).DefaultIfEmpty().Max());
         var positions = new Dictionary<Guid, (int Column, int Row)>(orderedItems.Count);
         for (var index = 0; index < orderedItems.Count; index++)
         {

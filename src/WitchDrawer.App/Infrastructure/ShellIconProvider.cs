@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Interop;
@@ -10,6 +11,15 @@ namespace WitchDrawer.App.Infrastructure;
 public static class ShellIconProvider
 {
     private static readonly ShellIconCache Cache = new(GetIcon);
+
+    // Marks an icon drawn from the extension alone, for example while a network drive is offline.
+    // Frozen images can be read from any thread, so the mark travels with the shared image.
+    private static readonly DependencyProperty IsFallbackProperty = DependencyProperty.RegisterAttached(
+        "IsFallback", typeof(bool), typeof(ShellIconProvider), new PropertyMetadata(false));
+
+    internal static bool IsFallback(ImageSource? icon) => icon is not null && (bool)icon.GetValue(IsFallbackProperty);
+
+    internal static void MarkFallback(ImageSource icon) => icon.SetValue(IsFallbackProperty, true);
 
     public static Task<ImageSource?> GetIconAsync(
         string? path,
@@ -29,6 +39,7 @@ public static class ShellIconProvider
                 Int32Rect.Empty, BitmapSizeOptions.FromWidthAndHeight(size, size))
             : Imaging.CreateBitmapSourceFromHIcon(image.DangerousGetHandle(),
                 Int32Rect.Empty, BitmapSizeOptions.FromWidthAndHeight(size, size));
+        if (image.IsFallback) MarkFallback(source);
         source.Freeze();
         return source;
     }
@@ -46,13 +57,18 @@ internal sealed class ShellIconCache
     private readonly SemaphoreSlim _loadGate;
     private readonly Func<string, bool, int, ImageSource?> _extractIcon;
     private readonly int _maxCachedEntries;
+    private readonly TimeSpan _fallbackLifetime;
 
     internal ShellIconCache(
         Func<string, bool, int, ImageSource?> extractIcon,
         int maxConcurrentLoads = 4,
         int maxCachedEntries = 512,
-        long maxCachedBytes = 16 * 1024 * 1024)
+        long maxCachedBytes = 16 * 1024 * 1024,
+        TimeSpan? fallbackLifetime = null)
     {
+        // Probing an offline share can take seconds and holds a load slot, so a fallback
+        // is reused briefly instead of being looked up again on every refresh.
+        _fallbackLifetime = fallbackLifetime ?? TimeSpan.FromSeconds(30);
         ArgumentOutOfRangeException.ThrowIfNegative(maxCachedEntries);
         ArgumentOutOfRangeException.ThrowIfNegative(maxCachedBytes);
         _maxCachedBytes = maxCachedBytes;
@@ -81,6 +97,12 @@ internal sealed class ShellIconCache
         lock (_sync)
         {
             created = !_entries.TryGetValue(cacheKey, out entry!);
+            if (!created && entry.FallbackCachedAt is { } cachedAt
+                && Stopwatch.GetElapsedTime(cachedAt) >= _fallbackLifetime)
+            {
+                RemoveEntry(entry);
+                created = true;
+            }
             if (created)
             {
                 entry = new Entry(cacheKey, fullPath, isDirectory, size);
@@ -157,6 +179,7 @@ internal sealed class ShellIconCache
                     if (entry.Bytes <= _maxCachedBytes && _maxCachedEntries > 0)
                     {
                         entry.Icon = icon;
+                        if (ShellIconProvider.IsFallback(icon)) entry.FallbackCachedAt = Stopwatch.GetTimestamp();
                         entry.CachedNode = _completedEntries.AddLast(entry);
                         _cachedBytes += entry.Bytes;
                         while (_completedEntries.Count > _maxCachedEntries || _cachedBytes > _maxCachedBytes)
@@ -213,6 +236,7 @@ internal sealed class ShellIconCache
         internal int Size { get; } = size;
         internal LinkedListNode<Entry>? CachedNode { get; set; }
         internal ImageSource? Icon { get; set; }
+        internal long? FallbackCachedAt { get; set; }
         internal long Bytes { get; set; }
         internal int Consumers { get; set; }
         internal bool Started { get; set; }

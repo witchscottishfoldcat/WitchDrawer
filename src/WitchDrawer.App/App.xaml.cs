@@ -95,6 +95,7 @@ public partial class App : Application
                 return (paths, logger, isElevated);
             });
             _logger = logger;
+            UnhandledExceptionLogging.Attach(logger);
             if (Volatile.Read(ref _shutdownStarted) != 0)
             {
                 await logger.DisposeAsync();
@@ -117,7 +118,7 @@ public partial class App : Application
             var repository = new DrawerRepository(paths.DatabasePath, logger);
             var changes = new BoxChangeNotifier(logger);
             var drawerService = new DrawerService(paths, repository, changes,
-                new WindowsAuthorizedFileMover(ConfirmSilentMove));
+                new WindowsAuthorizedFileMover(ConfirmSilentMove), WindowsRenameSource.TryOpen);
             var launcher = new ShellFileLauncher();
             var shellChangeNotifier = new ShellChangeNotifierService();
             var todoService = new TodoService(repository, changes: changes);
@@ -181,6 +182,8 @@ public partial class App : Application
             _mainWindow.InitializeMessageSource(quickPanelHotKey);
             startupTimer.Mark("窗口消息源就绪");
             var refreshCoordinator = new StartupBoxRefreshCoordinator();
+            mainViewModel.LeftoverFilesFound += (_, message) =>
+                DialogService.Shared.Notify(message, Strings.Get("DeleteBox"));
 
             // 这些事件处理器是 async void：刷新期间的异常（如 SQLite 写入失败）会直接逃出
             // 成为进程级未处理异常，必须就地捕获记录。
@@ -361,6 +364,9 @@ public partial class App : Application
             }
             desktopReady.TrySetResult(desktopBoxManager);
             startupTimer.Mark("桌面盒子全部就绪");
+            // The updater kills and rolls back a version that is not confirmed in time,
+            // so confirm before any dialog that waits for the user.
+            await updateService.ConfirmUpdateStartupAsync();
             if (isElevated)
             {
                 mainViewModel.ReportStatus(Strings.Get("RunningAsAdministratorWindowsRestrictsFileDropsFromWindows"));
@@ -377,7 +383,6 @@ public partial class App : Application
                     + Environment.NewLine + details,
                     Strings.Get("WitchDrawerFileRecovery"));
             }
-            await updateService.ConfirmUpdateStartupAsync();
             if (Volatile.Read(ref _shutdownStarted) != 0) return;
             await FireAndForget.ObserveAsync(_pluginRuntime.EnsureInitializedAsync(), logger, "Plugin restore failed.");
             if (Volatile.Read(ref _shutdownStarted) != 0) return;
@@ -617,9 +622,11 @@ public partial class App : Application
     private static Task<bool> ConfirmUpdateAsync(UpdateCheckResult result)
     {
         var versionText = $"v{result.LatestVersion.Major}.{result.LatestVersion.Minor}.{result.LatestVersion.Build}";
-        var choice = DialogService.Shared.Confirm(
+        var choice = DialogService.Shared.ConfirmWithDetails(
             Strings.Format("VersionIsAvailableNNUpdateNowNTheUpdateWill", versionText),
-            Strings.Get("UpdateAvailable"));
+            Strings.Get("UpdateAvailable"),
+            Strings.Get("WhatsNew"),
+            result.ReleaseNotes);
         return Task.FromResult(choice);
     }
 

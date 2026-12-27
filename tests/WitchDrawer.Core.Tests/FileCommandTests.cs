@@ -136,6 +136,29 @@ public sealed class FileCommandTests
         Assert.Equal(pending.Id, Assert.Single(await w.Repository.GetPendingFileOperationsAsync()).Id);
     }
 
+    [Fact]
+    public async Task RunBatch_KeepsTheWalBetweenStepsAndReleasesTheDatabaseEvenAfterAFailure()
+    {
+        using var w = await Workspace.CreateAsync();
+        var wal = w.Paths.DatabasePath + "-wal";
+        await w.Service.CopyPathToBoxAsync(w.Box.Id, w.Source("single", "content"));
+        Assert.False(File.Exists(wal));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => w.Service.RunBatchAsync(async () =>
+        {
+            await w.Service.CopyPathToBoxAsync(w.Box.Id, w.Source("first", "content"));
+            Assert.True(File.Exists(wal));
+            await w.Service.CopyPathToBoxAsync(w.Box.Id, w.Source("second", "content"));
+            throw new InvalidOperationException("stop");
+        }));
+
+        Assert.False(File.Exists(wal));
+        // Nothing keeps the database open, and every finished step was saved.
+        using (File.Open(w.Paths.DatabasePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
+        Assert.Equal(3, (await w.Service.GetItemsAsync(w.Box.Id)).Count);
+        Assert.Empty(await w.Repository.GetPendingFileOperationsAsync());
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

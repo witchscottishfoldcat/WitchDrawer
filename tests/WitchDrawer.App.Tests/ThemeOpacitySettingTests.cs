@@ -488,14 +488,11 @@ public sealed class ThemeOpacitySettingTests
             return new ThemeWorkspace(root, drawerService, viewModel);
         }
 
-        public ValueTask DisposeAsync()
+        public async ValueTask DisposeAsync()
         {
-            if (Directory.Exists(Root))
-            {
-                Directory.Delete(Root, recursive: true);
-            }
-
-            return ValueTask.CompletedTask;
+            await ViewModel.WaitForPendingLoadsAsync();
+            await ViewModel.Settings.FlushPendingThemeSettingsAsync();
+            await TestDirectoryCleanup.DeleteAsync(Root);
         }
     }
 

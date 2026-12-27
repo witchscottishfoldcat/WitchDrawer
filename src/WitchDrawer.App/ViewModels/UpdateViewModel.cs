@@ -100,6 +100,13 @@ public sealed class UpdateViewModel : LocalizedObservableObject
                 return;
             }
 
+            if (string.IsNullOrWhiteSpace(result.ExpectedSha256))
+            {
+                UpdateStatusText = Strings.Get("UpdateCannotBeVerified");
+                StatusText = UpdateStatusText;
+                return;
+            }
+
             var versionText = $"v{result.LatestVersion.Major}.{result.LatestVersion.Minor}.{result.LatestVersion.Build}";
             UpdateStatusText = Strings.Format("VersionIsAvailable", versionText);
             StatusText = UpdateStatusText;
