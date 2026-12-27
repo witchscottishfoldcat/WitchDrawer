@@ -1,7 +1,9 @@
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using WitchDrawer.App.Infrastructure;
 using WitchDrawer.App.ViewModels;
 using WitchDrawer.Native.Windows;
 using static WitchDrawer.Native.Windows.User32Interop;
@@ -87,6 +89,23 @@ public partial class DesktopBoxWindow
         var originalHeight = ViewModel.MappingListHeight;
         ViewModel.ResizeMappingListHeight(double.NaN);
         await ViewModel.CompleteListHeightResizeAsync(originalHeight, canceled: false);
+    }
+
+    internal Rect BeginTodoResize()
+    {
+        var bounds = GetVisibleBoundsPixels();
+        _isBoxResizing = !bounds.IsEmpty;
+        return bounds;
+    }
+
+    internal SnapAlignment PreviewTodoResize(Rect proposed, Rect limits, SnapAlignment previous) =>
+        _alignment?.PreviewResize(this, proposed, limits, previous) ?? default;
+
+    internal void EndTodoResize()
+    {
+        _isBoxResizing = false;
+        _alignment?.HideGuides();
+        QueueVisibleBoundsClamp();
     }
 
     private void OnDrawerResizeStarted(object sender, DragStartedEventArgs e)

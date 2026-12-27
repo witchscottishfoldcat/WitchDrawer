@@ -1,5 +1,6 @@
 using System.Windows;
 using WitchDrawer.App.Infrastructure;
+using WitchDrawer.App.Views;
 
 namespace WitchDrawer.App.Tests;
 
@@ -160,6 +161,85 @@ public sealed class SnapGeometryTests
         Assert.Equal(97, snap.SnappedVisibleLeft);
         Assert.Equal(102, SnapGeometry.Evaluate(Dragged with { X = 102 }, [first, second], Threshold, Gap, snap).SnappedVisibleLeft);
         Assert.Null(SnapGeometry.Evaluate(Dragged with { X = 108 }, [first], Threshold, Gap, snap).SnappedVisibleLeft);
+    }
+
+    [Theory]
+    [InlineData("Right", 350, 300)]
+    [InlineData("Bottom", 310, 340)]
+    [InlineData("Corner", 350, 340)]
+    public void TodoResize_SnapsOnlyMovingEdges(string edge, double width, double height)
+    {
+        var start = new Rect(100, 100, 328, 348);
+        var resize = new TodoResize(edge, new Size(310, 300), start, new DpiScale(1, 1));
+        var proposed = resize.Propose(36, 36);
+        // 同时有已对齐的左上角和接近的右下角。未拖动的轴附近也有候选线。
+        Rect[] targets = [new(100, 100, 368, 388), new(500, 300, 100, 150), new(300, 600, 130, 100)];
+        var snap = SnapGeometry.EvaluateResize(proposed, resize.Limits, targets, Threshold, Gap);
+
+        Assert.Equal(start.TopLeft, proposed.TopLeft);
+        Assert.Equal(new Size(width, height), resize.Resolve(proposed, snap));
+        Assert.Equal(edge != "Bottom", snap.VerticalGuideX.HasValue);
+        Assert.Equal(edge != "Right", snap.HorizontalGuideY.HasValue);
+        Assert.Null(snap.SnappedVisibleLeft);
+        Assert.Null(snap.SnappedVisibleTop);
+    }
+
+    [Theory]
+    [InlineData(1.0)]
+    [InlineData(1.25)]
+    [InlineData(1.5)]
+    [InlineData(2.0)]
+    public void TodoCorner_UsesVisibleEdgesAndGapAtDifferentDpi(double scale)
+    {
+        var bounds = new Rect(-1200, -400, 328 * scale, 348 * scale);
+        var resize = new TodoResize("Corner", new Size(310, 300), bounds, new DpiScale(scale, scale));
+        var proposed = resize.Propose(50 * scale, 60 * scale);
+        var right = bounds.Right + 60 * scale;
+        var bottom = bounds.Bottom + 64 * scale;
+        Rect[] targets = [new(right + 8 * scale, -500, 160, 100), new(-1400, bottom + 8 * scale, 100, 160)];
+        var snap = SnapGeometry.EvaluateResize(proposed, resize.Limits, targets, Threshold * scale, Gap * scale);
+
+        Assert.Equal(new Size(370, 364), resize.Resolve(proposed, snap));
+        Assert.Equal(right + 4 * scale, snap.VerticalGuideX);
+        Assert.Equal(bottom + 4 * scale, snap.HorizontalGuideY);
+        Assert.Equal(bottom, snap.VerticalGuideYMax);
+        Assert.Equal(right, snap.HorizontalGuideXMax);
+        Assert.Equal(-500, snap.VerticalGuideYMin);
+        Assert.Equal(-1400, snap.HorizontalGuideXMin);
+
+        // 横向离开阈值应立即脱开，纵向仍留在原来的吸附线上。
+        proposed = resize.Propose(71 * scale, 60 * scale);
+        snap = SnapGeometry.EvaluateResize(proposed, resize.Limits, targets, Threshold * scale, Gap * scale, snap);
+        Assert.Null(snap.VerticalGuideX);
+        Assert.Equal(new Size(381, 364), resize.Resolve(proposed, snap));
+    }
+
+    [Fact]
+    public void TodoResize_RejectsUnreachableGuidesAndKeepsFreeMovement()
+    {
+        var resize = new TodoResize("Corner", new Size(310, 300), new Rect(100, 100, 328, 348), new DpiScale(1, 1));
+        var proposed = resize.Propose(2000, -2000);
+        var outside = new Rect(proposed.Right - 95, proposed.Bottom - 105, 100, 100);
+        var snap = SnapGeometry.EvaluateResize(proposed, resize.Limits, [outside], Threshold, Gap);
+        Assert.Null(snap.VerticalGuideX);
+        Assert.Null(snap.HorizontalGuideY);
+        Assert.Equal(new Size(960, 190), resize.Resolve(proposed, snap));
+
+        proposed = resize.Propose(-11, 17);
+        Assert.Equal(new Size(299, 317), resize.Resolve(proposed, default));
+    }
+
+    [Fact]
+    public void TodoResize_ResistsJitterBetweenCloseTargets()
+    {
+        var resize = new TodoResize("Right", new Size(310, 300), new Rect(0, 0, 328, 348), new DpiScale(1, 1));
+        var first = new Rect(250, 500, 100, 100);
+        var second = new Rect(255, 600, 100, 100);
+        var previous = SnapGeometry.EvaluateResize(resize.Propose(22, 0), resize.Limits, [first], Threshold, Gap);
+        var snap = SnapGeometry.EvaluateResize(resize.Propose(25, 0), resize.Limits, [first, second], Threshold, Gap, previous);
+        Assert.Equal(350, snap.SnappedVisibleRight);
+        snap = SnapGeometry.EvaluateResize(resize.Propose(27, 0), resize.Limits, [first, second], Threshold, Gap, snap);
+        Assert.Equal(355, snap.SnappedVisibleRight);
     }
 
     [Fact]
