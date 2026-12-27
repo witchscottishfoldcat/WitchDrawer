@@ -118,7 +118,7 @@ public partial class App : Application
             var repository = new DrawerRepository(paths.DatabasePath, logger);
             var changes = new BoxChangeNotifier(logger);
             var drawerService = new DrawerService(paths, repository, changes,
-                new WindowsAuthorizedFileMover(ConfirmSilentMove));
+                new WindowsAuthorizedFileMover(ConfirmSilentMove), WindowsRenameSource.TryOpen);
             var launcher = new ShellFileLauncher();
             var shellChangeNotifier = new ShellChangeNotifierService();
             var todoService = new TodoService(repository, changes: changes);

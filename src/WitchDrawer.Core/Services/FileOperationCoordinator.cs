@@ -12,7 +12,8 @@ internal sealed partial class FileOperationCoordinator(
     AppPaths _paths,
     BoxStoragePathResolver _storage,
     IAuthorizedFileMover? _authorizedMover,
-    BoxChangeNotifier changes)
+    BoxChangeNotifier changes,
+    Func<string, IRenameSource?>? openRenameSource)
 {
     private readonly List<string> _recoveryWarnings = [];
     private volatile bool _retryPendingRecoveryOnRead;
@@ -67,10 +68,10 @@ internal sealed partial class FileOperationCoordinator(
             if (caseOnly)
             {
                 var stage = SafeFileOps.CreateStagingPath(operation.TargetPath, operation.Id);
-                await SafeFileOps.MoveAsync(operation.SourcePath, stage, operation.IsDirectory, cancellationToken);
-                await SafeFileOps.MoveAsync(stage, operation.TargetPath, operation.IsDirectory, CancellationToken.None);
+                await MoveAsync(operation.SourcePath, stage, operation.IsDirectory, cancellationToken);
+                await MoveAsync(stage, operation.TargetPath, operation.IsDirectory, CancellationToken.None);
             }
-            else await SafeFileOps.MoveAsync(operation.SourcePath, operation.TargetPath, operation.IsDirectory, cancellationToken, operation.Id);
+            else await MoveAsync(operation.SourcePath, operation.TargetPath, operation.IsDirectory, cancellationToken, operation.Id);
         }
         catch
         {
@@ -152,6 +153,9 @@ internal sealed partial class FileOperationCoordinator(
         return operation;
     }
 
+    private Task MoveAsync(string source, string target, bool isDirectory, CancellationToken token, Guid? id = null)
+        => SafeFileOps.MoveAsync(source, target, isDirectory, token, id, openRenameSource: openRenameSource);
+
     private async Task<bool> TryMoveReservedAsync(
         PendingFileOperation operation, CancellationToken cancellationToken)
     {
@@ -166,7 +170,8 @@ internal sealed partial class FileOperationCoordinator(
                 operation.Id,
                 // Only new imports need this check. Legacy trees can still be
                 // returned by a same-volume rename without following their links.
-                rejectNestedReparsePoints: operation.Kind == PendingFileOperationKind.Import);
+                rejectNestedReparsePoints: operation.Kind == PendingFileOperationKind.Import,
+                openRenameSource: openRenameSource);
             return true;
         }
         catch (Exception exception) when (_authorizedMover is not null
@@ -261,7 +266,7 @@ internal sealed partial class FileOperationCoordinator(
         {
             // Persist the reverse direction before creating any reverse staging artifacts.
             await Task.Run(() => journalRepo.BeginFileOperationCompensationAsync(operation.Id));
-            await SafeFileOps.MoveAsync(
+            await MoveAsync(
                 operation.TargetPath,
                 operation.SourcePath,
                 operation.IsDirectory,
@@ -469,7 +474,7 @@ internal sealed partial class FileOperationCoordinator(
                 throw new IOException(Strings.Format("RecoverySourceUnavailableCheck", operation.TargetPath, held, stage));
             }
             SafeFileOps.DeleteRecoveryArtifact(stage, operation.IsDirectory);
-            await SafeFileOps.MoveAsync(operation.TargetPath, operation.SourcePath,
+            await MoveAsync(operation.TargetPath, operation.SourcePath,
                 operation.IsDirectory, cancellationToken, operation.Id);
         }
         SafeFileOps.DeleteRecoveryArtifact(stage, operation.IsDirectory);
@@ -523,7 +528,7 @@ internal sealed partial class FileOperationCoordinator(
         if (PathExists(stage))
         {
             if (PathExists(operation.TargetPath)) throw new IOException(Strings.Get("TheOriginalRenameLocationIsOccupiedAgainKeepThe"));
-            await SafeFileOps.MoveAsync(stage, operation.TargetPath, operation.IsDirectory, cancellationToken);
+            await MoveAsync(stage, operation.TargetPath, operation.IsDirectory, cancellationToken);
             await journalRepo.CompletePendingFileOperationAsync(operation, CancellationToken.None);
             return;
         }

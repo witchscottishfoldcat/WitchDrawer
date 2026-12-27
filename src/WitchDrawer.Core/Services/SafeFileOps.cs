@@ -1,3 +1,4 @@
+using WitchDrawer.Core.Abstractions;
 using WitchDrawer.Core.Localization;
 namespace WitchDrawer.Core.Services;
 
@@ -71,10 +72,12 @@ internal static class SafeFileOps
         bool isDirectory,
         CancellationToken cancellationToken = default,
         Guid? operationId = null,
-        bool rejectNestedReparsePoints = false)
+        bool rejectNestedReparsePoints = false,
+        Func<string, IRenameSource?>? openRenameSource = null)
     {
         return Task.Run(
-            () => Move(sourcePath, destinationPath, isDirectory, cancellationToken, operationId, rejectNestedReparsePoints),
+            () => Move(sourcePath, destinationPath, isDirectory, cancellationToken, operationId,
+                rejectNestedReparsePoints, openRenameSource),
             cancellationToken);
     }
 
@@ -84,7 +87,8 @@ internal static class SafeFileOps
         bool isDirectory,
         CancellationToken cancellationToken = default,
         Guid? operationId = null,
-        bool rejectNestedReparsePoints = false)
+        bool rejectNestedReparsePoints = false,
+        Func<string, IRenameSource?>? openRenameSource = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -129,8 +133,10 @@ internal static class SafeFileOps
 
         if (AreSameVolume(sourcePath, destinationPath))
         {
-            if (isDirectory && rejectNestedReparsePoints)
+            using var original = openRenameSource?.Invoke(sourcePath);
+            void ValidateTree()
             {
+                if (!isDirectory || !rejectNestedReparsePoints) return;
                 // A rename bypasses the checks performed by the copy fallback.
                 // Drain the traversal without building a snapshot for this fast path.
                 foreach (var _ in EnumerateSafeDirectoryTree(sourcePath, cancellationToken))
@@ -139,25 +145,47 @@ internal static class SafeFileOps
                 cancellationToken.ThrowIfCancellationRequested();
             }
 
+            ValidateTree();
             try
             {
                 if (isDirectory)
                 {
-                    MoveDirectoryWithTransientLockRetry(sourcePath, destinationPath, cancellationToken);
+                    Directory.Move(sourcePath, destinationPath);
                 }
                 else
                 {
-                    MoveFileWithTransientLockRetry(sourcePath, destinationPath, cancellationToken);
+                    File.Move(sourcePath, destinationPath);
                 }
 
                 return;
             }
-            catch (IOException exception) when (exception.HResult != unchecked((int)0x80070005)
-                && !IsTransientLockViolation(exception))
+            catch (IOException exception) when (IsTransientLockViolation(exception))
+            {
+                // Never repeat a path-only rename after waiting: a new file can now occupy it.
+                // Fail closed if the file system cannot provide a stable identity.
+                if (original is null) throw;
+                void ValidateRetry()
+                {
+                    // Do not rescan a directory while the source is still locked.
+                    if (GetNonReparseAttributes(sourcePath).HasFlag(FileAttributes.Directory) != isDirectory)
+                        throw new IOException(Strings.Get("MovePathsChanged"));
+                    ValidateTree();
+                    ValidateDestinationParent(destinationDirectory);
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+
+                for (var attempt = 1; attempt < DirectoryMoveRetryCount; attempt++)
+                {
+                    cancellationToken.WaitHandle.WaitOne(DirectoryMoveRetryDelay);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (original.TryRename(destinationPath, ValidateRetry)) return;
+                }
+                throw;
+            }
+            catch (IOException exception) when (exception.HResult != unchecked((int)0x80070005))
             {
                 // A mount point can cross volumes even with matching drive letters.
-                // Access denied must reach the caller before we start copying. So must a file
-                // in use: the copy would run in full and then fail to remove the same source.
+                // Access denied and sharing violations must reach the caller before copying.
             }
         }
 

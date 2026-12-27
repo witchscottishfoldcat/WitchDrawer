@@ -25,14 +25,15 @@ public sealed class DrawerService : ISettingsStore
         => _operations.CompleteJournaledOperationAsync(operation);
 
     public DrawerService(AppPaths paths, DrawerRepository repository, BoxChangeNotifier? changes = null,
-        IAuthorizedFileMover? authorizedMover = null)
+        IAuthorizedFileMover? authorizedMover = null, Func<string, IRenameSource?>? openRenameSource = null)
     {
         _paths = paths;
         _repository = repository;
         Settings = new SettingsService(repository);
         Changes = changes ?? new BoxChangeNotifier();
         var storage = new BoxStoragePathResolver(paths);
-        _operations = new FileOperationCoordinator(repository.Items, repository.Journal, paths, storage, authorizedMover, Changes);
+        _operations = new FileOperationCoordinator(repository.Items, repository.Journal, paths, storage,
+            authorizedMover, Changes, openRenameSource);
         _boxes = new BoxService(repository.Boxes, repository.Items, storage);
         _queries = new BoxQueryService(repository.Items, repository.Search, _operations);
         _imports = new FileImportService(repository.Boxes, repository.Items, storage, _operations, Changes);

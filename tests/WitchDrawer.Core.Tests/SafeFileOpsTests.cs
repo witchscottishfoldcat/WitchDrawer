@@ -591,21 +591,31 @@ public sealed class SafeFileOpsTests
     }
 
     [Fact]
-    public async Task Move_SameVolumeFileBrieflyInUse_RetriesAndCompletes()
+    public void Move_SameVolumeFileInUse_StopsIfRetryCannotVerifyTheSource()
     {
+        if (!OperatingSystem.IsWindows()) return;
         using var workspace = new TempWorkspace();
         var source = workspace.WriteFile("brief.txt", "payload");
         var target = Path.Combine(workspace.Root, "moved.txt");
-        Task move;
-        using (new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read))
-        {
-            move = SafeFileOps.MoveAsync(source, target, isDirectory: false);
-            await Task.Delay(100);
-        }
+        using var held = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var guard = new ChangedSource(held);
+        var error = Assert.Throws<IOException>(() => SafeFileOps.Move(source, target, false,
+            openRenameSource: _ => guard));
+        Assert.Equal("source changed", error.Message);
+        Assert.True(guard.Disposed);
+        Assert.Equal("payload", File.ReadAllText(source));
+        Assert.False(File.Exists(target));
+    }
 
-        await move.WaitAsync(TimeSpan.FromSeconds(10));
-        Assert.False(File.Exists(source));
-        Assert.Equal("payload", File.ReadAllText(target));
+    private sealed class ChangedSource(FileStream held) : WitchDrawer.Core.Abstractions.IRenameSource
+    {
+        public bool Disposed { get; private set; }
+        public bool TryRename(string destinationPath, Action validateBeforeRename)
+        {
+            held.Dispose(); // A copy fallback here would wrongly consume the now-unlocked source.
+            throw new IOException("source changed");
+        }
+        public void Dispose() => Disposed = true;
     }
 
     [Fact]
