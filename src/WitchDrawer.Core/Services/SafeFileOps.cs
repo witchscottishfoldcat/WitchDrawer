@@ -1,3 +1,5 @@
+using WitchDrawer.Core.Abstractions;
+using WitchDrawer.Core.Localization;
 namespace WitchDrawer.Core.Services;
 
 /// <summary>
@@ -8,16 +10,74 @@ internal static class SafeFileOps
     private const int ErrorSharingViolation = 32;
     private const int ErrorLockViolation = 33;
     private const int DirectoryMoveRetryCount = 20;
+    private const FileAttributes CopyableDirectoryAttributes = FileAttributes.ReadOnly | FileAttributes.Hidden
+        | FileAttributes.System | FileAttributes.Archive | FileAttributes.NotContentIndexed;
     private static readonly TimeSpan DirectoryMoveRetryDelay = TimeSpan.FromMilliseconds(50);
+
+    public static Task CopyAsync(string sourcePath, string destinationPath, bool isDirectory,
+        CancellationToken cancellationToken = default, Guid? operationId = null)
+        => Task.Run(() => Copy(sourcePath, destinationPath, isDirectory, cancellationToken, operationId), cancellationToken);
+
+    private static void Copy(string sourcePath, string destinationPath, bool isDirectory,
+        CancellationToken cancellationToken, Guid? operationId)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        sourcePath = Path.GetFullPath(sourcePath);
+        destinationPath = Path.GetFullPath(destinationPath);
+        GetNonReparseAttributes(sourcePath);
+        ValidateDestinationParent(Path.GetDirectoryName(destinationPath));
+        if (IsSameOrDescendant(destinationPath, sourcePath))
+            throw new InvalidOperationException(Strings.Get("AFileOrFolderCannotBeCopiedIntoItself"));
+        if (File.Exists(destinationPath) || Directory.Exists(destinationPath))
+            throw new IOException($"Destination already exists: {destinationPath}");
+
+        var stage = CreateStagingPath(destinationPath, operationId);
+        if (File.Exists(stage) || Directory.Exists(stage))
+            throw new IOException($"Copy staging path already exists: {stage}");
+        try
+        {
+            if (isDirectory)
+            {
+                var before = CaptureDirectorySnapshot(sourcePath, cancellationToken);
+                CopyDirectory(sourcePath, stage, cancellationToken);
+                var after = CaptureDirectorySnapshot(sourcePath, cancellationToken);
+                EnsureSourceUnchanged(before, after);
+                EnsureDirectoryCopyComplete(after, CaptureDirectorySnapshot(stage, cancellationToken));
+                cancellationToken.ThrowIfCancellationRequested();
+                Directory.Move(stage, destinationPath);
+            }
+            else
+            {
+                var before = CaptureFileSnapshot(sourcePath);
+                File.Copy(sourcePath, stage, overwrite: false);
+                EnsureFileUnchanged(before, CaptureFileSnapshot(sourcePath));
+                if (CaptureFileSnapshot(stage).Length != before.Length)
+                    throw new IOException("File copy verification failed.");
+                cancellationToken.ThrowIfCancellationRequested();
+                File.Move(stage, destinationPath);
+            }
+        }
+        catch
+        {
+            // Only the staging copy is ours to clean. Never consume the source or a
+            // final destination another process may have created during the copy.
+            TryDelete(stage, isDirectory);
+            throw;
+        }
+    }
 
     public static Task MoveAsync(
         string sourcePath,
         string destinationPath,
         bool isDirectory,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Guid? operationId = null,
+        bool rejectNestedReparsePoints = false,
+        Func<string, IRenameSource?>? openRenameSource = null)
     {
         return Task.Run(
-            () => Move(sourcePath, destinationPath, isDirectory, cancellationToken),
+            () => Move(sourcePath, destinationPath, isDirectory, cancellationToken, operationId,
+                rejectNestedReparsePoints, openRenameSource),
             cancellationToken);
     }
 
@@ -25,7 +85,10 @@ internal static class SafeFileOps
         string sourcePath,
         string destinationPath,
         bool isDirectory,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Guid? operationId = null,
+        bool rejectNestedReparsePoints = false,
+        Func<string, IRenameSource?>? openRenameSource = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -33,7 +96,7 @@ internal static class SafeFileOps
         destinationPath = Path.GetFullPath(destinationPath);
         ValidateDestinationParent(Path.GetDirectoryName(destinationPath));
 
-        if (string.Equals(sourcePath, destinationPath, StringComparison.OrdinalIgnoreCase))
+        if (PathSafety.PathsEqual(sourcePath, destinationPath))
         {
             return;
         }
@@ -55,7 +118,7 @@ internal static class SafeFileOps
             throw new FileNotFoundException("Source file does not exist.", sourcePath);
         }
 
-        ValidateEntryIsNotReparsePoint(sourcePath);
+        GetNonReparseAttributes(sourcePath);
 
         if (File.Exists(destinationPath) || Directory.Exists(destinationPath))
         {
@@ -70,6 +133,19 @@ internal static class SafeFileOps
 
         if (AreSameVolume(sourcePath, destinationPath))
         {
+            using var original = openRenameSource?.Invoke(sourcePath);
+            void ValidateTree()
+            {
+                if (!isDirectory || !rejectNestedReparsePoints) return;
+                // A rename bypasses the checks performed by the copy fallback.
+                // Drain the traversal without building a snapshot for this fast path.
+                foreach (var _ in EnumerateSafeDirectoryTree(sourcePath, cancellationToken))
+                {
+                }
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+
+            ValidateTree();
             try
             {
                 if (isDirectory)
@@ -83,22 +159,72 @@ internal static class SafeFileOps
 
                 return;
             }
-            catch (IOException)
+            catch (IOException exception) when (IsTransientLockViolation(exception))
             {
-                // Fall through to copy+delete (cross-volume rename, locked intermediate paths, etc.).
+                // Never repeat a path-only rename after waiting: a new file can now occupy it.
+                // Fail closed if the file system cannot provide a stable identity.
+                if (original is null) throw;
+                void ValidateRetry()
+                {
+                    // Do not rescan a directory while the source is still locked.
+                    if (GetNonReparseAttributes(sourcePath).HasFlag(FileAttributes.Directory) != isDirectory)
+                        throw new IOException(Strings.Get("MovePathsChanged"));
+                    ValidateTree();
+                    ValidateDestinationParent(destinationDirectory);
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+
+                for (var attempt = 1; attempt < DirectoryMoveRetryCount; attempt++)
+                {
+                    cancellationToken.WaitHandle.WaitOne(DirectoryMoveRetryDelay);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (original.TryRename(destinationPath, ValidateRetry)) return;
+                }
+                throw;
             }
-            catch (UnauthorizedAccessException)
+            catch (IOException exception) when (exception.HResult != unchecked((int)0x80070005))
             {
+                // A mount point can cross volumes even with matching drive letters.
+                // Access denied and sharing violations must reach the caller before copying.
             }
         }
 
-        CopyThenDelete(sourcePath, destinationPath, isDirectory, cancellationToken);
+        CopyThenDelete(sourcePath, destinationPath, isDirectory, cancellationToken, operationId);
+    }
+
+    internal static void ValidateAuthorizedMove(string source, string target, bool isDirectory,
+        CancellationToken cancellationToken)
+    {
+        ValidateDestinationParent(Path.GetDirectoryName(target));
+        ValidateDestinationParent(Path.GetDirectoryName(source));
+        var attributes = GetNonReparseAttributes(source);
+        if (attributes.HasFlag(FileAttributes.Directory) != isDirectory || !IsMissing(target))
+            throw new IOException(Strings.Get("MovePathsChanged"));
+
+        if (isDirectory)
+        {
+            foreach (var _ in EnumerateSafeDirectoryTree(source, cancellationToken)) { }
+        }
+    }
+
+    // File.Exists also returns false for access failures, which cannot prove a move completed.
+    internal static bool IsMissing(string path)
+    {
+        try
+        {
+            File.GetAttributes(path);
+            return false;
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return true;
+        }
     }
 
     internal static bool AreSameVolume(string pathA, string pathB)
     {
-        var rootA = Path.GetPathRoot(Path.GetFullPath(pathA));
-        var rootB = Path.GetPathRoot(Path.GetFullPath(pathB));
+        var rootA = Path.GetPathRoot(PathSafety.GetComparisonPath(pathA));
+        var rootB = Path.GetPathRoot(PathSafety.GetComparisonPath(pathB));
         if (string.IsNullOrEmpty(rootA) || string.IsNullOrEmpty(rootB))
         {
             return false;
@@ -111,12 +237,17 @@ internal static class SafeFileOps
         string sourcePath,
         string destinationPath,
         bool isDirectory,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Guid? operationId = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         sourcePath = Path.GetFullPath(sourcePath);
         destinationPath = Path.GetFullPath(destinationPath);
-        ValidateEntryIsNotReparsePoint(sourcePath);
+        // This entry point is also used directly by recovery tests. Reject
+        // unsupported device namespaces before copying or removing any entry.
+        PathSafety.GetComparisonPath(sourcePath);
+        PathSafety.GetComparisonPath(destinationPath);
+        GetNonReparseAttributes(sourcePath);
         ValidateDestinationParent(Path.GetDirectoryName(destinationPath));
 
         if (isDirectory && IsSameOrDescendant(destinationPath, sourcePath))
@@ -129,21 +260,19 @@ internal static class SafeFileOps
             throw new IOException($"Destination already exists: {destinationPath}");
         }
 
-        // Files copy directly to their final name: small desktop exports (.lnk, documents)
-        // then appear in Explorer the moment the bytes land, instead of being hidden behind a
-        // ".name.witchdrawer-{guid}.tmp" staging file that only renames to the real name at the
-        // very end. Directories still stage atomically because recursive tree promotion is more
-        // involved and is not on the interactive export hot path.
+        // Copy to a sibling staging path first. A direct copy exposes an incomplete file under
+        // the final name and can leave that file behind when copying is interrupted.
         if (!isDirectory)
         {
-            CopyFileThenDelete(sourcePath, destinationPath, cancellationToken);
+            CopyFileThenDelete(sourcePath, destinationPath, cancellationToken, operationId);
             return;
         }
 
         var sourceSnapshot = CaptureDirectorySnapshot(sourcePath, cancellationToken);
-        var stagingPath = CreateStagingPath(destinationPath);
+        var stagingPath = CreateStagingPath(destinationPath, operationId);
         string? heldSourcePath = null;
         var sourceMovedToHolding = false;
+        var destinationPromoted = false;
         try
         {
             CopyDirectory(sourcePath, stagingPath, cancellationToken);
@@ -155,7 +284,7 @@ internal static class SafeFileOps
 
             // Rename on the source volume first. New files created at the original path after
             // this point belong to a new directory and must never be consumed by this move.
-            heldSourcePath = CreateHeldSourcePath(sourcePath);
+            heldSourcePath = CreateHeldSourcePath(sourcePath, operationId);
             MoveDirectoryWithTransientLockRetry(
                 sourcePath,
                 heldSourcePath,
@@ -168,26 +297,32 @@ internal static class SafeFileOps
             // Promotion is an atomic same-volume rename on the destination. The complete copy
             // becomes durable before any source entry is removed.
             Directory.Move(stagingPath, destinationPath);
+            destinationPromoted = true;
 
             try
             {
                 DeleteVerifiedSourceTree(heldSourcePath, heldSourceSnapshot);
             }
-            catch
+            catch (Exception exception)
             {
-                // The destination already contains the verified complete tree. Put any changed
-                // or undeletable remnants back at the original path when possible; preserving a
-                // duplicate is safer than deleting data that arrived during the move.
-                TryMoveBack(heldSourcePath, sourcePath, isDirectory: true);
+                // Deletion may have removed only part of the held tree. Keep any remaining
+                // files in the holding path; returning a partial tree to the original name
+                // would make it look like the move had failed before completing.
+                throw new IOException(
+                    $"Source cleanup failed after promotion. Recovery copy: {heldSourcePath}",
+                    exception);
             }
         }
         catch
         {
-            RestoreHeldSourceOrPreserveStaging(
-                sourcePath,
-                heldSourcePath,
-                stagingPath,
-                sourceMovedToHolding);
+            if (!destinationPromoted)
+            {
+                RestoreHeldSourceOrPreserveStaging(
+                    sourcePath,
+                    heldSourcePath,
+                    stagingPath,
+                    sourceMovedToHolding);
+            }
 
             throw;
         }
@@ -196,49 +331,132 @@ internal static class SafeFileOps
     private static void CopyFileThenDelete(
         string sourcePath,
         string destinationPath,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Guid? operationId)
     {
         cancellationToken.ThrowIfCancellationRequested();
-
-        // Copy straight to the final destination. If a concurrent writer creates the target
-        // between our existence check and the copy, File.Copy(overwrite:false) surfaces that
-        // as IOException, which the caller is expected to handle.
-        File.Copy(sourcePath, destinationPath, overwrite: false);
-
-        cancellationToken.ThrowIfCancellationRequested();
-        var sourceAttributes = CaptureAttributes(sourcePath, isDirectory: false);
+        var sourceSnapshot = CaptureFileSnapshot(sourcePath);
+        var stagingPath = CreateStagingPath(destinationPath, operationId);
+        string? heldSourcePath = null;
+        var sourceMovedToHolding = false;
+        var destinationPromoted = false;
         try
         {
-            ClearReadOnlyAttributes(sourcePath, isDirectory: false);
-            File.Delete(sourcePath);
+            File.Copy(sourcePath, stagingPath, overwrite: false);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var sourceAfterCopy = CaptureFileSnapshot(sourcePath);
+            EnsureFileUnchanged(sourceSnapshot, sourceAfterCopy);
+            if (CaptureFileSnapshot(stagingPath).Length != sourceAfterCopy.Length)
+            {
+                throw new IOException("File copy verification failed. The source was preserved.");
+            }
+
+            heldSourcePath = CreateHeldSourcePath(sourcePath, operationId);
+            MoveFileWithTransientLockRetry(sourcePath, heldSourcePath, cancellationToken);
+            sourceMovedToHolding = true;
+            EnsureFileUnchanged(sourceAfterCopy, CaptureFileSnapshot(heldSourcePath));
+
+            // Same-volume promotion makes the complete copy visible under the final name.
+            File.Move(stagingPath, destinationPath);
+            destinationPromoted = true;
+
+            var sourceAttributes = CaptureAttributes(heldSourcePath, isDirectory: false);
+            try
+            {
+                ClearReadOnlyAttributes(heldSourcePath, isDirectory: false);
+                File.Delete(heldSourcePath);
+            }
+            catch
+            {
+                RestoreAttributes(sourceAttributes);
+                throw;
+            }
         }
         catch
         {
-            RestoreAttributes(sourceAttributes);
+            var sourceRestored = !sourceMovedToHolding
+                || (heldSourcePath is not null
+                    && TryMoveBack(heldSourcePath, sourcePath, isDirectory: false));
+            if (sourceRestored)
+            {
+                TryDelete(stagingPath, isDirectory: false);
+                if (destinationPromoted)
+                {
+                    TryDelete(destinationPath, isDirectory: false);
+                }
+            }
 
-            // The destination already holds a valid copy; roll it back so the user is not left
-            // with a duplicate when the source could not be removed.
-            TryDelete(destinationPath, isDirectory: false);
+            // If the original path was occupied meanwhile, preserve both recovery copies.
             throw;
         }
     }
 
-    private static string CreateStagingPath(string destinationPath)
+    private static FileSnapshot CaptureFileSnapshot(string path)
+    {
+        var info = new FileInfo(path);
+        if (!info.Exists)
+        {
+            throw new FileNotFoundException("Source file does not exist.", path);
+        }
+
+        return new FileSnapshot(info.Length, info.LastWriteTimeUtc);
+    }
+
+    private static void EnsureFileUnchanged(FileSnapshot before, FileSnapshot after)
+    {
+        if (before != after)
+        {
+            throw new IOException("Source file changed while it was being moved. The source was preserved.");
+        }
+    }
+
+    private static void MoveFileWithTransientLockRetry(
+        string sourcePath,
+        string destinationPath,
+        CancellationToken cancellationToken)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                File.Move(sourcePath, destinationPath);
+                return;
+            }
+            catch (IOException exception) when (
+                attempt < DirectoryMoveRetryCount
+                && IsTransientLockViolation(exception))
+            {
+                if (cancellationToken.WaitHandle.WaitOne(DirectoryMoveRetryDelay))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+            }
+        }
+    }
+
+    internal static string CreateStagingPath(string destinationPath, Guid? operationId = null)
     {
         var directory = Path.GetDirectoryName(destinationPath)
             ?? throw new InvalidOperationException("Destination directory is unavailable.");
-        return Path.Combine(
-            directory,
-            $".{Path.GetFileName(destinationPath)}.witchdrawer-{Guid.NewGuid():N}.tmp");
+        return Path.Combine(directory, CreateRecoveryFileName(destinationPath, operationId, ".tmp"));
     }
 
-    private static string CreateHeldSourcePath(string sourcePath)
+    internal static string CreateHeldSourcePath(string sourcePath, Guid? operationId = null)
     {
         var directory = Path.GetDirectoryName(sourcePath)
             ?? throw new InvalidOperationException("Source directory is unavailable.");
-        return Path.Combine(
-            directory,
-            $".{Path.GetFileName(sourcePath)}.witchdrawer-{Guid.NewGuid():N}.moving");
+        return Path.Combine(directory, CreateRecoveryFileName(sourcePath, operationId, ".moving"));
+    }
+
+    private static string CreateRecoveryFileName(string path, Guid? operationId, string suffix)
+    {
+        var id = operationId ?? Guid.NewGuid();
+        var legacyName = $".{Path.GetFileName(path)}.witchdrawer-{id:N}{suffix}";
+        // Keep valid legacy names so journals from earlier versions still resolve.
+        // Oversized names could never have been created on the supported Windows volumes.
+        return legacyName.Length <= 255 ? legacyName : $".witchdrawer-{id:N}{suffix}";
     }
 
     private static void MoveDirectoryWithTransientLockRetry(
@@ -274,23 +492,45 @@ internal static class SafeFileOps
 
     private static void CopyDirectory(string sourceDir, string destinationDir, CancellationToken cancellationToken)
     {
-        ValidateEntryIsNotReparsePoint(sourceDir);
+        var attributes = GetNonReparseAttributes(sourceDir);
+        var lastWriteTimeUtc = Directory.GetLastWriteTimeUtc(sourceDir);
         Directory.CreateDirectory(destinationDir);
 
-        foreach (var file in Directory.GetFiles(sourceDir))
+        foreach (var entry in Directory.EnumerateFileSystemEntries(sourceDir))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            ValidateEntryIsNotReparsePoint(file);
-            var targetFile = Path.Combine(destinationDir, Path.GetFileName(file));
-            File.Copy(file, targetFile, overwrite: false);
+            var target = Path.Combine(destinationDir, Path.GetFileName(entry));
+            if ((GetNonReparseAttributes(entry) & FileAttributes.Directory) != 0)
+                CopyDirectory(entry, target, cancellationToken);
+            else
+                File.Copy(entry, target, overwrite: false);
         }
 
-        foreach (var directory in Directory.GetDirectories(sourceDir))
+        // Creating children changes the directory timestamp. Apply the metadata
+        // after population so the destination also stays writable while copying.
+        Directory.SetLastWriteTimeUtc(destinationDir, lastWriteTimeUtc);
+        var destinationAttributes = attributes & CopyableDirectoryAttributes;
+        if (destinationAttributes != 0)
+            File.SetAttributes(destinationDir, destinationAttributes);
+    }
+
+    private static IEnumerable<(string Path, FileAttributes Attributes)> EnumerateSafeDirectoryTree(
+        string rootPath, CancellationToken cancellationToken)
+    {
+        var directories = new Stack<string>();
+        directories.Push(rootPath);
+        while (directories.TryPop(out var directory))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            ValidateEntryIsNotReparsePoint(directory);
-            var targetSubDir = Path.Combine(destinationDir, Path.GetFileName(directory));
-            CopyDirectory(directory, targetSubDir, cancellationToken);
+            foreach (var entry in Directory.EnumerateFileSystemEntries(directory))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var attributes = GetNonReparseAttributes(entry);
+                if ((attributes & FileAttributes.Directory) != 0)
+                    directories.Push(entry);
+
+                yield return (entry, attributes);
+            }
         }
     }
 
@@ -298,19 +538,12 @@ internal static class SafeFileOps
         string rootPath,
         CancellationToken cancellationToken)
     {
-        ValidateEntryIsNotReparsePoint(rootPath);
+        GetNonReparseAttributes(rootPath);
         var files = new Dictionary<string, FileSnapshot>(StringComparer.OrdinalIgnoreCase);
         var directories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var entry in Directory.EnumerateFileSystemEntries(rootPath, "*", SearchOption.AllDirectories))
+        foreach (var (entry, attributes) in EnumerateSafeDirectoryTree(rootPath, cancellationToken))
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var attributes = File.GetAttributes(entry);
-            if ((attributes & FileAttributes.ReparsePoint) != 0)
-            {
-                throw new IOException($"Reparse points are not supported: {entry}");
-            }
-
             var relativePath = Path.GetRelativePath(rootPath, entry);
             if ((attributes & FileAttributes.Directory) != 0)
             {
@@ -420,14 +653,7 @@ internal static class SafeFileOps
     }
 
     private static bool IsSameOrDescendant(string candidate, string ancestor)
-    {
-        var fullCandidate = Path.GetFullPath(candidate)
-            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        var fullAncestor = Path.GetFullPath(ancestor)
-            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        return string.Equals(fullCandidate, fullAncestor, StringComparison.OrdinalIgnoreCase)
-            || fullCandidate.StartsWith(fullAncestor + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
-    }
+        => PathSafety.IsSameOrDescendant(candidate, ancestor);
 
     private static void ValidateDestinationParent(string? directory)
     {
@@ -465,12 +691,15 @@ internal static class SafeFileOps
         }
     }
 
-    private static void ValidateEntryIsNotReparsePoint(string path)
+    private static FileAttributes GetNonReparseAttributes(string path)
     {
-        if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+        var attributes = File.GetAttributes(path);
+        if ((attributes & FileAttributes.ReparsePoint) != 0)
         {
             throw new IOException($"Reparse points are not supported: {path}");
         }
+
+        return attributes;
     }
 
     private static Dictionary<string, FileAttributes> CaptureAttributes(string path, bool isDirectory)
@@ -573,6 +802,25 @@ internal static class SafeFileOps
         }
         catch
         {
+        }
+    }
+
+    internal static void DeleteRecoveryArtifact(string path, bool isDirectory)
+    {
+        if (isDirectory)
+        {
+            if (Directory.Exists(path))
+            {
+                GetNonReparseAttributes(path);
+                ClearReadOnlyAttributes(path, isDirectory: true);
+                Directory.Delete(path, recursive: true);
+            }
+        }
+        else if (File.Exists(path))
+        {
+            GetNonReparseAttributes(path);
+            ClearReadOnlyAttribute(path);
+            File.Delete(path);
         }
     }
 }

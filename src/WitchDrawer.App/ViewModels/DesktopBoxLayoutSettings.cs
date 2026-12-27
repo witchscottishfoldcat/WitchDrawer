@@ -1,9 +1,11 @@
+using WitchDrawer.App.Localization;
+using WitchDrawer.Core.Localization;
 using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace WitchDrawer.App.ViewModels;
 
-public sealed partial class DesktopBoxLayoutSettings : ObservableObject
+public sealed partial class DesktopBoxLayoutSettings : LocalizedObservableObject
 {
     public const string DefaultPreset = "6x6";
     public const string DefaultDrawerPreset = "4x4";
@@ -29,6 +31,7 @@ public sealed partial class DesktopBoxLayoutSettings : ObservableObject
     private bool _isFileNameVisible;
     private CornerRadius _itemCornerRadius = new CornerRadius(8);
     private CornerRadius _iconCornerRadius = new CornerRadius(6);
+    private double _cornerScale = 1;
     private int _columns = 5;
     private string _currentPreset = DefaultPreset;
     private readonly bool _isDrawerMode;
@@ -129,13 +132,13 @@ public sealed partial class DesktopBoxLayoutSettings : ObservableObject
 
     public CornerRadius ItemCornerRadius
     {
-        get => _itemCornerRadius;
+        get => new(_itemCornerRadius.TopLeft * _cornerScale);
         set => SetProperty(ref _itemCornerRadius, value);
     }
 
     public CornerRadius IconCornerRadius
     {
-        get => _iconCornerRadius;
+        get => new(_iconCornerRadius.TopLeft * _cornerScale);
         set => SetProperty(ref _iconCornerRadius, value);
     }
 
@@ -155,10 +158,10 @@ public sealed partial class DesktopBoxLayoutSettings : ObservableObject
 
     public string CurrentSizeLabel => _currentPreset switch
     {
-        "3x3" => "超",
-        "4x4" => "大",
-        "5x5" => "中",
-        _ => "小"
+        "3x3" => Strings.Get("XL"),
+        "4x4" => Strings.Get("L"),
+        "5x5" => Strings.Get("M"),
+        _ => Strings.Get("S")
     };
 
     public bool IsExtraLargePreset => _currentPreset == "3x3";
@@ -305,6 +308,16 @@ public sealed partial class DesktopBoxLayoutSettings : ObservableObject
     public void SetPresetChangedCallback(Func<string, Task> callback)
     {
         _presetChangedCallback = callback;
+    }
+
+    public void ApplyCornerScale(double scale)
+    {
+        if (!double.IsFinite(scale)) return;
+        var normalized = Math.Clamp(scale, 0, 2);
+        if (_cornerScale == normalized) return;
+        _cornerScale = normalized;
+        OnPropertyChanged(nameof(ItemCornerRadius));
+        OnPropertyChanged(nameof(IconCornerRadius));
     }
 
     [CommunityToolkit.Mvvm.Input.RelayCommand]

@@ -1,11 +1,11 @@
+using WitchDrawer.Core.Abstractions;
 using System.Collections.Concurrent;
 using WitchDrawer.Core.Logging;
-using WitchDrawer.Core.Services;
 
 namespace WitchDrawer.App.Infrastructure;
 
 public sealed class BoxPositionLockStateStore(
-    DrawerService drawerService,
+    ISettingsStore settings,
     IAppLogger logger)
 {
     private const string SettingKeyPrefix = "BoxPositionLocked:";
@@ -13,7 +13,8 @@ public sealed class BoxPositionLockStateStore(
 
     public async Task<bool> LoadAsync(
         Guid boxId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        StartupSettingsSnapshot? startupSnapshot = null)
     {
         if (_cache.TryGetValue(boxId, out var cachedState))
         {
@@ -23,9 +24,11 @@ public sealed class BoxPositionLockStateStore(
         string? savedValue;
         try
         {
-            savedValue = await drawerService.GetSettingAsync(
-                GetSettingKey(boxId),
-                cancellationToken);
+            savedValue = startupSnapshot is not null
+                ? startupSnapshot.Get(GetSettingKey(boxId))
+                : await settings.GetSettingAsync(
+                    GetSettingKey(boxId),
+                    cancellationToken);
         }
         catch (Exception exception)
         {
@@ -61,7 +64,7 @@ public sealed class BoxPositionLockStateStore(
     {
         try
         {
-            await drawerService.SetSettingAsync(
+            await settings.SetSettingAsync(
                 GetSettingKey(boxId),
                 isPositionLocked.ToString(),
                 cancellationToken);

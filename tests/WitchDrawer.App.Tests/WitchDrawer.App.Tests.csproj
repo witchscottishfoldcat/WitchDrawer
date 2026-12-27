@@ -17,10 +17,13 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
+    <Compile Include="../TestLanguage.cs" Link="TestLanguage.cs" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\WitchDrawer.App\WitchDrawer.App.csproj" />
+    <ProjectReference Include="..\..\plugins\samples\Clock\WitchDrawer.Clock.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\..\plugins\samples\Performance\WitchDrawer.Performance.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
 </Project>

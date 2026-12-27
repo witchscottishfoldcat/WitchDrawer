@@ -4,7 +4,7 @@ using WitchDrawer.App.Views;
 namespace WitchDrawer.App.Tests;
 
 /// <summary>
-/// 锁定 <see cref="DesktopBoxWindow.GetVisibleBounds"/> 与
+/// 锁定 <see cref="DesktopBoxWindow.ComputeVisibleBounds"/> 与
 /// <see cref="DesktopBoxWindow.MoveToVisibleOrigin"/> 的互逆不变量：
 /// 重叠消解（DesktopBoxManager.ResolveWindowOverlaps）在可视区域坐标系里计算，
 /// 写回窗口位置时必须还原阴影留白 Margin，否则每次消解窗口都会漂移一圈。
@@ -114,16 +114,39 @@ public sealed class DesktopBoxWindowVisibleBoundsTests
     }
 
     [Fact]
-    public void MappingViewTransition_SuppressesWorkAreaClampingUntilLayoutSettles()
+    public void WindowSizeTransition_SuppressesWorkAreaClampingUntilLayoutSettles()
     {
         Assert.False(DesktopBoxWindow.ShouldClampVisibleBounds(
             isClampingEnabled: true,
+            isMappingViewTransitioning: false,
+            isRollTransitioning: false,
+            isVisible: true,
+            sizeChanged: true,
+            isDragPreviewVisible: true));
+
+        Assert.False(DesktopBoxWindow.ShouldClampVisibleBounds(
+            isClampingEnabled: true,
+            isMappingViewTransitioning: false,
+            isRollTransitioning: false,
+            isVisible: true,
+            sizeChanged: true,
+            isDrawerResizing: true));
+        Assert.False(DesktopBoxWindow.ShouldClampVisibleBounds(
+            isClampingEnabled: true,
             isMappingViewTransitioning: true,
+            isRollTransitioning: false,
+            isVisible: true,
+            sizeChanged: true));
+        Assert.False(DesktopBoxWindow.ShouldClampVisibleBounds(
+            isClampingEnabled: true,
+            isMappingViewTransitioning: false,
+            isRollTransitioning: true,
             isVisible: true,
             sizeChanged: true));
         Assert.True(DesktopBoxWindow.ShouldClampVisibleBounds(
             isClampingEnabled: true,
             isMappingViewTransitioning: false,
+            isRollTransitioning: false,
             isVisible: true,
             sizeChanged: true));
     }

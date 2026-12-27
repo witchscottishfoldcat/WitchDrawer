@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using static WitchDrawer.Native.Windows.User32Interop;
 
 namespace WitchDrawer.Native.Windows;
 
@@ -22,7 +23,6 @@ public sealed class DesktopToolWindow
     private const int XButtonUpMessage = 0x020C;
     private const int ExitSizeMoveMessage = 0x0232;
 
-    private const int WindowOwnerIndex = -8;
     private const int ExtendedStyleIndex = -20;
     private const nint ExtendedStyleAppWindow = 0x00040000;
     private const nint ExtendedStyleToolWindow = 0x00000080;
@@ -31,13 +31,12 @@ public sealed class DesktopToolWindow
     private const nint SystemCommandMask = 0xFFF0;
     private const nint SystemCommandMinimize = 0xF020;
 
-    private const uint SetWindowPositionNoSize = 0x0001;
-    private const uint SetWindowPositionNoMove = 0x0002;
-    private const uint SetWindowPositionNoActivate = 0x0010;
     private const uint SetWindowPositionFrameChanged = 0x0020;
+    private const uint SetWindowPositionNoOwnerZOrder = 0x0200;
     private const int ShowWithoutActivation = 4;
 
     private static readonly nint WindowPositionBottom = 1;
+    private static readonly nint WindowPositionTop = 0;
 
     private readonly nint _handle;
     private nint _originalOwner;
@@ -93,9 +92,9 @@ public sealed class DesktopToolWindow
             0,
             0,
             0,
-            SetWindowPositionNoMove
-            | SetWindowPositionNoSize
-            | SetWindowPositionNoActivate);
+            SetWindowPosNoMove
+            | SetWindowPosNoSize
+            | SetWindowPosNoActivate);
     }
 
     private static bool IsKeyDown(int virtualKey) =>
@@ -239,6 +238,21 @@ public sealed class DesktopToolWindow
         return true;
     }
 
+    private bool _showingDesktop;
+
+    public void MaintainDesktopOwner()
+    {
+        if (!IsAlive || _desktopOwnershipSuspendedForInput) return;
+        var previousOwner = _desktopOwner;
+        if (!TryAttachToDesktop()) return;
+        var desktop = DesktopShellHost.UsesLegacyDesktopHost &&
+            ForegroundWindowMonitor.IsDesktopWindow(ForegroundWindowMonitor.GetCurrentForegroundWindow());
+        if (_desktopOwner == previousOwner && desktop == _showingDesktop) return;
+        _showingDesktop = desktop;
+        if (desktop) RaiseAboveDesktopSurface();
+        else SendToBottom();
+    }
+
     public void RefreshDesktopHostForShowDesktop()
     {
         // Wallpaper/Explorer changes may migrate the view between Progman and
@@ -247,7 +261,40 @@ public sealed class DesktopToolWindow
         if (DesktopShellHost.UsesLegacyDesktopHost && !_desktopOwnershipSuspendedForInput)
         {
             TryAttachToDesktop();
+            RaiseAboveDesktopSurface();
         }
+    }
+
+    /// <summary>
+    /// Windows 10's Show Desktop raises a transient WorkerW (the desktop view
+    /// migrated out of Progman) above the normal band, which covers boxes
+    /// resting at HWND_BOTTOM even though they are owned by the shell. Ordinary
+    /// windows are already minimized while Show Desktop is active, so lifting
+    /// the box to the top of the normal band keeps it on the visible desktop;
+    /// the existing SendToBottom on desktop-foreground exit returns it behind
+    /// ordinary windows. SWP_NOOWNERZORDER is required: repositioning an owned
+    /// box without it drags the shell owner along and would pull ordinary app
+    /// windows back above the desktop. Windows 11 never raises a covering
+    /// surface and keeps the Progman path, so it does not enter this branch.
+    /// </summary>
+    internal void RaiseAboveDesktopSurface()
+    {
+        if (!IsAlive)
+        {
+            return;
+        }
+
+        SetWindowPos(
+            _handle,
+            WindowPositionTop,
+            0,
+            0,
+            0,
+            0,
+            SetWindowPosNoMove
+            | SetWindowPosNoSize
+            | SetWindowPosNoActivate
+            | SetWindowPositionNoOwnerZOrder);
     }
 
     /// <summary>
@@ -310,9 +357,9 @@ public sealed class DesktopToolWindow
             0,
             0,
             0,
-            SetWindowPositionNoMove
-            | SetWindowPositionNoSize
-            | SetWindowPositionNoActivate
+            SetWindowPosNoMove
+            | SetWindowPosNoSize
+            | SetWindowPosNoActivate
             | SetWindowPositionFrameChanged);
     }
 
@@ -346,6 +393,15 @@ public sealed class DesktopToolWindow
     public static bool IsMouseActivationMessage(int message) =>
         message == MouseActivateMessage;
 
+    public static bool IsMouseButtonActivation(nint mouseActivateParameter)
+    {
+        // WM_MOUSEACTIVATE also fires for hover tracking. Only button presses
+        // (including double clicks) have a matching release to restore ownership.
+        var message = (int)((mouseActivateParameter >> 16) & 0xffff);
+        // Both client and non-client button messages are ordered DOWN, UP, DBLCLK.
+        return IsButtonUpMessage(message + 1) || IsButtonUpMessage(message - 1);
+    }
+
     /// <summary>
     /// WM_MOUSEACTIVATE result that delivers the mouse input without activating
     /// the desktop box. Returning this explicitly is more reliable than relying
@@ -355,16 +411,17 @@ public sealed class DesktopToolWindow
         MouseActivateWithoutActivation;
 
     public static bool IsMouseInteractionCompletionMessage(int message) =>
-        message is CancelModeMessage
-            or NonClientLeftButtonUpMessage
+        message is CancelModeMessage or ExitSizeMoveMessage || IsButtonUpMessage(message);
+
+    private static bool IsButtonUpMessage(int message) =>
+        message is NonClientLeftButtonUpMessage
             or NonClientRightButtonUpMessage
             or NonClientMiddleButtonUpMessage
             or NonClientXButtonUpMessage
             or LeftButtonUpMessage
             or RightButtonUpMessage
             or MiddleButtonUpMessage
-            or XButtonUpMessage
-            or ExitSizeMoveMessage;
+            or XButtonUpMessage;
 
     private static nint GetWindowLongPtr(nint windowHandle, int index)
     {
@@ -409,25 +466,10 @@ public sealed class DesktopToolWindow
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SetForegroundWindow(nint windowHandle);
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool IsWindow(nint windowHandle);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern uint RegisterWindowMessageW(string messageName);
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SetWindowPos(
-        nint windowHandle,
-        nint windowInsertAfter,
-        int x,
-        int y,
-        int width,
-        int height,
-        uint flags);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

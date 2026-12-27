@@ -26,10 +26,11 @@ public sealed class DrawerBoxCreationTests
             var launcher = new NoOpFileLauncher();
             var visualStyleStore = new BoxVisualStyleStore(drawerService, logger);
             var quickPanel = new QuickPanelViewModel(drawerService, launcher, logger, visualStyleStore);
-            var viewModel = new MainViewModel(
+            var viewModel = MainViewModelFactory.Create(
                 drawerService,
                 new TodoService(repository),
                 launcher,
+                new WitchDrawer.Native.Files.ShellChangeNotifierService(),
                 logger,
                 quickPanel,
                 new UpdateService(logger),
@@ -39,7 +40,8 @@ public sealed class DrawerBoxCreationTests
                 new DataStorageMigrationService(
                     paths,
                     repository,
-                    new StorageLocationStore(Path.Combine(root, "storage-location.json"))));
+                    new StorageLocationStore(Path.Combine(root, "storage-location.json"))),
+                new AutoHideSettingsStore(drawerService));
             var existingIds = (await drawerService.GetBoxesAsync()).Select(box => box.Id).ToHashSet();
 
             await viewModel.CreateDrawerBoxCommand.ExecuteAsync(null);

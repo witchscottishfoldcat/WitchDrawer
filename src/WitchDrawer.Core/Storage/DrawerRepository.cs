@@ -1,23 +1,49 @@
+using WitchDrawer.Core.Localization;
 using Microsoft.Data.Sqlite;
+using WitchDrawer.Core.Logging;
 using WitchDrawer.Core.Models;
+using WitchDrawer.Core.Services;
+using static WitchDrawer.Core.Storage.StorageRecords;
 
 namespace WitchDrawer.Core.Storage;
+
+public sealed class SqliteCompatibilityException(string message, Exception? innerException = null)
+    : InvalidOperationException(message, innerException);
 
 public sealed class DrawerRepository
 {
     private readonly string _databasePath;
+    private readonly IAppLogger? _logger;
+    private volatile bool _migrationWriteLockHeld;
+    private volatile bool _migrationPromoted;
 
-    public DrawerRepository(string databasePath)
+    internal void MarkMigrationPromoted() => _migrationPromoted = true;
+
+    public DrawerRepository(string databasePath, IAppLogger? logger = null)
     {
         _databasePath = databasePath;
+        _logger = logger;
+        Boxes = new BoxRepository(() => CreateConnection());
+        Items = new ItemRepository(() => CreateConnection());
+        Search = new SearchRepository(() => CreateConnection());
+        Todos = new TodoRepository(() => CreateConnection());
+        Journal = new FileJournalRepository(() => CreateConnection());
+        Settings = new SettingsRepository(() => CreateConnection());
     }
+
+    internal BoxRepository Boxes { get; }
+    internal ItemRepository Items { get; }
+    internal SearchRepository Search { get; }
+    internal TodoRepository Todos { get; }
+    internal FileJournalRepository Journal { get; }
+    internal SettingsRepository Settings { get; }
 
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
         var databaseDirectory = Path.GetDirectoryName(_databasePath);
         if (string.IsNullOrWhiteSpace(databaseDirectory))
         {
-            throw new InvalidOperationException("数据库路径无效: " + _databasePath);
+            throw new InvalidOperationException(Strings.Get("InvalidDatabasePath") + _databasePath);
         }
 
         try
@@ -26,6 +52,9 @@ public sealed class DrawerRepository
 
             await using var connection = CreateConnection();
             await connection.OpenAsync(cancellationToken);
+            var version = connection.ServerVersion;
+            _logger?.Info($"SQLite version: {version}");
+            await CheckSqliteCompatibilityAsync(connection, version, cancellationToken);
 
             // journal_mode 需要在同目录创建旁路文件；单独执行便于定位 Error 14。
             await ExecuteNonQueryAsync(connection, "PRAGMA journal_mode=WAL;", cancellationToken);
@@ -63,6 +92,21 @@ public sealed class DrawerRepository
                     Value TEXT NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS PendingFileOperations (
+                    Id TEXT PRIMARY KEY,
+                    Kind INTEGER NOT NULL,
+                    ItemId TEXT NOT NULL,
+                    SourcePath TEXT NOT NULL,
+                    TargetPath TEXT NOT NULL,
+                    IsDirectory INTEGER NOT NULL,
+                    ResultItemJson TEXT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS StorageMigrationState (
+                    Id INTEGER PRIMARY KEY CHECK (Id = 1),
+                    TargetDirectory TEXT NOT NULL
+                );
+
                 CREATE TABLE IF NOT EXISTS Todos (
                     Id TEXT PRIMARY KEY,
                     BoxId TEXT NOT NULL,
@@ -79,14 +123,47 @@ public sealed class DrawerRepository
 
                 CREATE INDEX IF NOT EXISTS IX_Items_BoxId ON Items(BoxId);
                 CREATE INDEX IF NOT EXISTS IX_Items_DisplayName ON Items(DisplayName);
+                CREATE UNIQUE INDEX IF NOT EXISTS IX_PendingFileOperations_ItemId ON PendingFileOperations(ItemId);
+                CREATE UNIQUE INDEX IF NOT EXISTS IX_PendingFileOperations_SourcePath ON PendingFileOperations(SourcePath COLLATE NOCASE);
+                CREATE UNIQUE INDEX IF NOT EXISTS IX_PendingFileOperations_TargetPath ON PendingFileOperations(TargetPath COLLATE NOCASE);
                 """,
                 cancellationToken);
 
             await EnsureColumnAsync(connection, "Items", "GridColumn", "INTEGER NULL", cancellationToken);
+            await EnsureColumnAsync(connection, "PendingFileOperations", "IsCompensating", "INTEGER NOT NULL DEFAULT 0", cancellationToken);
+            // Persist the write barrier in the old database. It also rejects writes from
+            // connections opened before migration and from a later accidental old-root startup.
+            foreach (var table in new[] { "Boxes", "Items", "AppSettings", "Todos", "PendingFileOperations" })
+            {
+                foreach (var action in new[] { "INSERT", "UPDATE", "DELETE" })
+                {
+                    await ExecuteNonQueryAsync(connection, $"""
+                        CREATE TRIGGER IF NOT EXISTS FreezeAfterMigration_{table}_{action}
+                        BEFORE {action} ON {table}
+                        WHEN EXISTS (SELECT 1 FROM StorageMigrationState)
+                        BEGIN SELECT RAISE(ABORT, '数据已迁移，旧目录已停止写入，请重启 WitchDrawer。'); END;
+                        """, cancellationToken);
+                }
+            }
+            await ExecuteNonQueryAsync(connection, """
+                CREATE TRIGGER IF NOT EXISTS ProtectPendingBoxDeletion
+                BEFORE DELETE ON Boxes
+                WHEN EXISTS (
+                    SELECT 1 FROM PendingFileOperations p
+                    LEFT JOIN Items i ON i.Id = p.ItemId
+                    WHERE i.BoxId = OLD.Id OR json_extract(p.ResultItemJson, '$.BoxId') = OLD.Id
+                )
+                BEGIN SELECT RAISE(ABORT, '盒子包含待恢复的文件操作，请完成恢复后再删除。'); END;
+                """, cancellationToken);
             await EnsureColumnAsync(connection, "Items", "GridRow", "INTEGER NULL", cancellationToken);
+            await ExecuteNonQueryAsync(connection, """
+                CREATE INDEX IF NOT EXISTS IX_Items_QuickOrder ON Items(
+                    COALESCE(GridRow, 1000000), COALESCE(GridColumn, 1000000), SortOrder, DisplayName);
+                """, cancellationToken);
             await EnsureColumnAsync(connection, "Todos", "BoxId", "TEXT NULL", cancellationToken);
             await EnsureColumnAsync(connection, "Todos", "IsArchived", "INTEGER NOT NULL DEFAULT 0", cancellationToken);
             await EnsureColumnAsync(connection, "Todos", "ArchivedAt", "TEXT NULL", cancellationToken);
+            await RecoverLegacyTodosAsync(connection, cancellationToken);
             await ExecuteNonQueryAsync(
                 connection,
                 "CREATE INDEX IF NOT EXISTS IX_Todos_BoxStateSort ON Todos(BoxId, IsCompleted, SortOrder);",
@@ -113,392 +190,187 @@ public sealed class DrawerRepository
         await ExecuteNonQueryAsync(connection, "PRAGMA wal_checkpoint(TRUNCATE);", cancellationToken);
     }
 
-    public async Task<IReadOnlyList<Box>> GetBoxesAsync(CancellationToken cancellationToken = default)
+    internal async Task CopyConsistentDatabaseAsync(
+        string targetDatabasePath,
+        Func<Task> copyFilesAsync,
+        Func<Task> validateFilesAsync,
+        Func<Task> finalizeAsync,
+        CancellationToken cancellationToken = default,
+        string? migrationTargetDirectory = null)
     {
-        await using var connection = CreateConnection();
-        await connection.OpenAsync(cancellationToken);
-
-        var command = connection.CreateCommand();
-        command.CommandText =
-            """
-            SELECT Id, Name, Type, StoragePath, SortOrder, CreatedAt, UpdatedAt
-            FROM Boxes
-            ORDER BY SortOrder, Name;
-            """;
-
-        var boxes = new List<Box>();
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
+        await using var lockConnection = CreateConnection();
+        await lockConnection.OpenAsync(cancellationToken);
+        var state = lockConnection.CreateCommand();
+        state.CommandText = "SELECT COUNT(*) FROM StorageMigrationState;";
+        if (Convert.ToInt32(await state.ExecuteScalarAsync(cancellationToken)) != 0)
         {
-            boxes.Add(ReadBox(reader));
+            throw new InvalidOperationException(Strings.Get("DataHasMigratedRestartBeforeContinuing"));
         }
+        var versionBeforeCopy = await ReadDataVersionAsync(lockConnection, cancellationToken);
 
-        return boxes;
-    }
-
-    public async Task<Box?> GetBoxAsync(Guid boxId, CancellationToken cancellationToken = default)
-    {
-        await using var connection = CreateConnection();
-        await connection.OpenAsync(cancellationToken);
-
-        var command = connection.CreateCommand();
-        command.CommandText =
-            """
-            SELECT Id, Name, Type, StoragePath, SortOrder, CreatedAt, UpdatedAt
-            FROM Boxes
-            WHERE Id = $id;
-            """;
-        command.Parameters.AddWithValue("$id", boxId.ToString());
-
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        return await reader.ReadAsync(cancellationToken) ? ReadBox(reader) : null;
-    }
-
-    public async Task AddBoxAsync(Box box, CancellationToken cancellationToken = default)
-    {
-        await using var connection = CreateConnection();
-        await connection.OpenAsync(cancellationToken);
-
-        var command = connection.CreateCommand();
-        command.CommandText =
-            """
-            INSERT INTO Boxes (Id, Name, Type, StoragePath, SortOrder, CreatedAt, UpdatedAt)
-            VALUES ($id, $name, $type, $storagePath, $sortOrder, $createdAt, $updatedAt);
-            """;
-        command.Parameters.AddWithValue("$id", box.Id.ToString());
-        command.Parameters.AddWithValue("$name", box.Name);
-        command.Parameters.AddWithValue("$type", (int)box.Type);
-        command.Parameters.AddWithValue("$storagePath", (object?)box.StoragePath ?? DBNull.Value);
-        command.Parameters.AddWithValue("$sortOrder", box.SortOrder);
-        command.Parameters.AddWithValue("$createdAt", ToDb(box.CreatedAt));
-        command.Parameters.AddWithValue("$updatedAt", ToDb(box.UpdatedAt));
-
-        await command.ExecuteNonQueryAsync(cancellationToken);
-    }
-
-    public async Task UpdateBoxNameAsync(Guid boxId, string newName, CancellationToken cancellationToken = default)
-    {
-        await using var connection = CreateConnection();
-        await connection.OpenAsync(cancellationToken);
-
-        var command = connection.CreateCommand();
-        command.CommandText =
-            """
-            UPDATE Boxes
-            SET Name = $name, UpdatedAt = $updatedAt
-            WHERE Id = $id;
-            """;
-        command.Parameters.AddWithValue("$id", boxId.ToString());
-        command.Parameters.AddWithValue("$name", newName);
-        command.Parameters.AddWithValue("$updatedAt", ToDb(DateTimeOffset.UtcNow));
-
-        if (await command.ExecuteNonQueryAsync(cancellationToken) != 1)
+        // Keep the expensive tree copy and validation outside SQLite's writer lock. A changed
+        // data_version catches any Core write that completed while the files were copied.
+        await copyFilesAsync();
+        await validateFilesAsync();
+        _migrationWriteLockHeld = true;
+        var transactionStarted = false;
+        try
         {
-            throw new InvalidOperationException("Box does not exist.");
+            await ExecuteNonQueryAsync(lockConnection, "BEGIN IMMEDIATE;", cancellationToken);
+            transactionStarted = true;
+            if (await ReadDataVersionAsync(lockConnection, cancellationToken) != versionBeforeCopy)
+            {
+                throw new InvalidOperationException(Strings.Get("DataChangedDuringMigrationTryAgain"));
+            }
+
+            var pendingCommand = lockConnection.CreateCommand();
+            pendingCommand.CommandText = "SELECT COUNT(*) FROM PendingFileOperations;";
+            if (Convert.ToInt32(await pendingCommand.ExecuteScalarAsync(cancellationToken)) != 0)
+            {
+                throw new InvalidOperationException(Strings.Get("FileMovesAreIncompleteTryMigratingTheDataFolder"));
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            await Task.Run(() =>
+            {
+                using var source = CreateConnection(allowMigrationLock: true);
+                source.Open();
+                var targetBuilder = new SqliteConnectionStringBuilder
+                {
+                    DataSource = targetDatabasePath,
+                    Mode = SqliteOpenMode.ReadWriteCreate,
+                    Pooling = false
+                };
+                using var target = new SqliteConnection(targetBuilder.ToString());
+                target.Open();
+                source.BackupDatabase(target);
+                if (migrationTargetDirectory is not null)
+                    RebaseStoredPaths(target, migrationTargetDirectory);
+            }, cancellationToken);
+            if (migrationTargetDirectory is not null)
+            {
+                var freeze = lockConnection.CreateCommand();
+                freeze.CommandText = "INSERT INTO StorageMigrationState (Id, TargetDirectory) VALUES (1, $target);";
+                freeze.Parameters.AddWithValue("$target", migrationTargetDirectory);
+                await freeze.ExecuteNonQueryAsync(cancellationToken);
+            }
+            await finalizeAsync();
+        }
+        finally
+        {
+            try
+            {
+                if (transactionStarted)
+                {
+                    await ExecuteNonQueryAsync(lockConnection,
+                        _migrationPromoted ? "COMMIT;" : "ROLLBACK;", CancellationToken.None);
+                }
+            }
+            finally
+            {
+                _migrationWriteLockHeld = false;
+            }
         }
     }
 
-    public async Task UpdateBoxStoragePathAsync(
+    private void RebaseStoredPaths(SqliteConnection snapshot, string targetRoot)
+    {
+        // Only migration knows both trusted roots. Startup repair cannot infer
+        // ownership from a missing filename, and the original database must stay intact.
+        var oldBoxes = new AppPaths(Path.GetDirectoryName(Path.GetFullPath(_databasePath))!).BoxesDirectory;
+        var newBoxes = new AppPaths(targetRoot).BoxesDirectory;
+        snapshot.CreateFunction<string, string, string>("rebase_storage", (boxId, path) =>
+        {
+            var folder = Guid.Parse(boxId).ToString("N");
+            var name = Path.GetFileName(path);
+            if (!Path.IsPathFullyQualified(path) || name is "" or "." or ".."
+                || !PathSafety.PathsEqual(Path.GetDirectoryName(path), Path.Combine(oldBoxes, folder)))
+                return path;
+            return Path.Combine(newBoxes, folder, name);
+        });
+        using var command = snapshot.CreateCommand();
+        command.CommandText = """
+            UPDATE Items SET StoredPath = rebase_storage(BoxId, StoredPath)
+            WHERE StoredPath IS NOT NULL AND BoxId IN (
+                SELECT Id FROM Boxes WHERE Type IN ($normal, $pixel, $drawer)
+            );
+            """;
+        command.Parameters.AddWithValue("$normal", (int)BoxType.Normal);
+        command.Parameters.AddWithValue("$pixel", (int)BoxType.Pixel);
+        command.Parameters.AddWithValue("$drawer", (int)BoxType.Drawer);
+        command.ExecuteNonQuery();
+    }
+
+    private static async Task<long> ReadDataVersionAsync(
+        SqliteConnection connection,
+        CancellationToken cancellationToken)
+    {
+        var command = connection.CreateCommand();
+        command.CommandText = "PRAGMA data_version;";
+        return Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken));
+    }
+
+    public Task<IReadOnlyList<Box>> GetBoxesAsync(CancellationToken cancellationToken = default)
+        => Boxes.GetBoxesAsync(cancellationToken);
+
+    public Task<Box?> GetBoxAsync(Guid boxId, CancellationToken cancellationToken = default)
+        => Boxes.GetBoxAsync(boxId, cancellationToken);
+
+    public Task AddBoxAsync(Box box, CancellationToken cancellationToken = default)
+        => Boxes.AddBoxAsync(box, cancellationToken);
+
+    public Task UpdateBoxNameAsync(Guid boxId, string newName, CancellationToken cancellationToken = default)
+        => Boxes.UpdateBoxNameAsync(boxId, newName, cancellationToken);
+
+    public Task UpdateBoxStoragePathAsync(
         Guid boxId,
         string storagePath,
         CancellationToken cancellationToken = default)
-    {
-        await using var connection = CreateConnection();
-        await connection.OpenAsync(cancellationToken);
+        => Boxes.UpdateBoxStoragePathAsync(boxId, storagePath, cancellationToken);
 
-        var command = connection.CreateCommand();
-        command.CommandText =
-            """
-            UPDATE Boxes
-            SET StoragePath = $storagePath, UpdatedAt = $updatedAt
-            WHERE Id = $id;
-            """;
-        command.Parameters.AddWithValue("$id", boxId.ToString());
-        command.Parameters.AddWithValue("$storagePath", storagePath);
-        command.Parameters.AddWithValue("$updatedAt", ToDb(DateTimeOffset.UtcNow));
-
-        if (await command.ExecuteNonQueryAsync(cancellationToken) != 1)
-        {
-            throw new InvalidOperationException("Box does not exist.");
-        }
-    }
-
-    public async Task UpdateBoxSortOrdersAsync(
+    public Task UpdateBoxSortOrdersAsync(
         IReadOnlyList<Guid> orderedBoxIds,
         CancellationToken cancellationToken = default)
-    {
-        await using var connection = CreateConnection();
-        await connection.OpenAsync(cancellationToken);
-        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        => Boxes.UpdateBoxSortOrdersAsync(orderedBoxIds, cancellationToken);
 
-        var command = connection.CreateCommand();
-        command.Transaction = (SqliteTransaction)transaction;
-        command.CommandText =
-            """
-            UPDATE Boxes
-            SET SortOrder = $sortOrder, UpdatedAt = $updatedAt
-            WHERE Id = $id;
-            """;
-        var idParameter = command.Parameters.Add("$id", SqliteType.Text);
-        var sortOrderParameter = command.Parameters.Add("$sortOrder", SqliteType.Integer);
-        var updatedAtParameter = command.Parameters.Add("$updatedAt", SqliteType.Text);
-        var updatedAt = ToDb(DateTimeOffset.UtcNow);
+    public Task RemoveBoxAsync(Guid boxId, CancellationToken cancellationToken = default)
+        => Boxes.RemoveBoxAsync(boxId, cancellationToken);
 
-        for (var index = 0; index < orderedBoxIds.Count; index++)
-        {
-            idParameter.Value = orderedBoxIds[index].ToString();
-            sortOrderParameter.Value = index;
-            updatedAtParameter.Value = updatedAt;
+    public Task<int> GetNextBoxSortOrderAsync(CancellationToken cancellationToken = default)
+        => Boxes.GetNextBoxSortOrderAsync(cancellationToken);
 
-            if (await command.ExecuteNonQueryAsync(cancellationToken) != 1)
-            {
-                throw new InvalidOperationException("Cannot reorder a box that does not exist.");
-            }
-        }
+    public Task<IReadOnlyList<DrawerItem>> GetItemsAsync(Guid? boxId = null, CancellationToken cancellationToken = default)
+        => Items.GetItemsAsync(boxId, cancellationToken);
 
-        await transaction.CommitAsync(cancellationToken);
-    }
+    internal Task<IReadOnlyList<DrawerItem>> GetItemsForBoxesAsync(IReadOnlyCollection<Guid> boxIds,
+        CancellationToken cancellationToken)
+        => Items.GetItemsForBoxesAsync(boxIds, cancellationToken);
 
-    public async Task RemoveBoxAsync(Guid boxId, CancellationToken cancellationToken = default)
-    {
-        await using var connection = CreateConnection();
-        await connection.OpenAsync(cancellationToken);
-        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+    public Task<DrawerItem?> GetItemAsync(Guid itemId, CancellationToken cancellationToken = default)
+        => Items.GetItemAsync(itemId, cancellationToken);
 
-        var removeTodosCommand = connection.CreateCommand();
-        removeTodosCommand.Transaction = (SqliteTransaction)transaction;
-        removeTodosCommand.CommandText = "DELETE FROM Todos WHERE BoxId = $id;";
-        removeTodosCommand.Parameters.AddWithValue("$id", boxId.ToString());
-        await removeTodosCommand.ExecuteNonQueryAsync(cancellationToken);
+    public Task AddItemAsync(DrawerItem item, CancellationToken cancellationToken = default)
+        => Items.AddItemAsync(item, cancellationToken);
 
-        var removeBoxCommand = connection.CreateCommand();
-        removeBoxCommand.Transaction = (SqliteTransaction)transaction;
-        removeBoxCommand.CommandText = "DELETE FROM Boxes WHERE Id = $id;";
-        removeBoxCommand.Parameters.AddWithValue("$id", boxId.ToString());
-        if (await removeBoxCommand.ExecuteNonQueryAsync(cancellationToken) != 1)
-        {
-            throw new InvalidOperationException("Box does not exist.");
-        }
-
-        await transaction.CommitAsync(cancellationToken);
-    }
-
-    public async Task<IReadOnlyList<DrawerItem>> GetItemsAsync(Guid? boxId = null, CancellationToken cancellationToken = default)
-    {
-        await using var connection = CreateConnection();
-        await connection.OpenAsync(cancellationToken);
-
-        var command = connection.CreateCommand();
-        if (boxId is null)
-        {
-            command.CommandText =
-                """
-                SELECT Id, BoxId, DisplayName, ItemKind, SourcePath, StoredPath, SortOrder, CreatedAt, UpdatedAt, GridColumn, GridRow
-                FROM Items
-                ORDER BY COALESCE(GridRow, 1000000), COALESCE(GridColumn, 1000000), SortOrder, DisplayName;
-                """;
-        }
-        else
-        {
-            command.CommandText =
-                """
-                SELECT Id, BoxId, DisplayName, ItemKind, SourcePath, StoredPath, SortOrder, CreatedAt, UpdatedAt, GridColumn, GridRow
-                FROM Items
-                WHERE BoxId = $boxId
-                ORDER BY COALESCE(GridRow, 1000000), COALESCE(GridColumn, 1000000), SortOrder, DisplayName;
-                """;
-            command.Parameters.AddWithValue("$boxId", boxId.Value.ToString());
-        }
-
-        var items = new List<DrawerItem>();
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            items.Add(ReadItem(reader));
-        }
-
-        return items;
-    }
-
-    public async Task<IReadOnlyList<DrawerItem>> SearchItemsAsync(string query, int limit = 200, CancellationToken cancellationToken = default)
-    {
-        await using var connection = CreateConnection();
-        await connection.OpenAsync(cancellationToken);
-
-        var command = connection.CreateCommand();
-        command.CommandText =
-            """
-            SELECT Id, BoxId, DisplayName, ItemKind, SourcePath, StoredPath, SortOrder, CreatedAt, UpdatedAt, GridColumn, GridRow
-            FROM Items
-            WHERE $query = '' OR DisplayName LIKE $like ESCAPE '\' OR SourcePath LIKE $like ESCAPE '\' OR StoredPath LIKE $like ESCAPE '\'
-            ORDER BY COALESCE(GridRow, 1000000), COALESCE(GridColumn, 1000000), SortOrder, DisplayName
-            LIMIT $limit;
-            """;
-        command.Parameters.AddWithValue("$query", query);
-        command.Parameters.AddWithValue("$like", $"%{EscapeLikePattern(query)}%");
-        command.Parameters.AddWithValue("$limit", limit);
-
-        var items = new List<DrawerItem>();
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            items.Add(ReadItem(reader));
-        }
-
-        return items;
-    }
-
-    internal static string EscapeLikePattern(string value)
-    {
-        return value
-            .Replace("\\", "\\\\")
-            .Replace("%", "\\%")
-            .Replace("_", "\\_");
-    }
-
-    public async Task<DrawerItem?> GetItemAsync(Guid itemId, CancellationToken cancellationToken = default)
-    {
-        await using var connection = CreateConnection();
-        await connection.OpenAsync(cancellationToken);
-
-        var command = connection.CreateCommand();
-        command.CommandText =
-            """
-            SELECT Id, BoxId, DisplayName, ItemKind, SourcePath, StoredPath, SortOrder, CreatedAt, UpdatedAt, GridColumn, GridRow
-            FROM Items
-            WHERE Id = $id;
-            """;
-        command.Parameters.AddWithValue("$id", itemId.ToString());
-
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        return await reader.ReadAsync(cancellationToken) ? ReadItem(reader) : null;
-    }
-
-    public async Task AddItemAsync(DrawerItem item, CancellationToken cancellationToken = default)
-    {
-        await using var connection = CreateConnection();
-        await connection.OpenAsync(cancellationToken);
-
-        var command = connection.CreateCommand();
-        command.CommandText =
-            """
-            INSERT INTO Items (Id, BoxId, DisplayName, ItemKind, SourcePath, StoredPath, SortOrder, GridColumn, GridRow, CreatedAt, UpdatedAt)
-            VALUES ($id, $boxId, $displayName, $itemKind, $sourcePath, $storedPath, $sortOrder, $gridColumn, $gridRow, $createdAt, $updatedAt);
-            """;
-        command.Parameters.AddWithValue("$id", item.Id.ToString());
-        command.Parameters.AddWithValue("$boxId", item.BoxId.ToString());
-        command.Parameters.AddWithValue("$displayName", item.DisplayName);
-        command.Parameters.AddWithValue("$itemKind", (int)item.ItemKind);
-        command.Parameters.AddWithValue("$sourcePath", (object?)item.SourcePath ?? DBNull.Value);
-        command.Parameters.AddWithValue("$storedPath", (object?)item.StoredPath ?? DBNull.Value);
-        command.Parameters.AddWithValue("$sortOrder", item.SortOrder);
-        command.Parameters.AddWithValue("$gridColumn", (object?)item.GridColumn ?? DBNull.Value);
-        command.Parameters.AddWithValue("$gridRow", (object?)item.GridRow ?? DBNull.Value);
-        command.Parameters.AddWithValue("$createdAt", ToDb(item.CreatedAt));
-        command.Parameters.AddWithValue("$updatedAt", ToDb(item.UpdatedAt));
-
-        await command.ExecuteNonQueryAsync(cancellationToken);
-    }
-
-    public async Task UpdateItemStoredPathAsync(
+    public Task UpdateItemStoredPathAsync(
         Guid itemId,
         string storedPath,
         CancellationToken cancellationToken = default)
-    {
-        await using var connection = CreateConnection();
-        await connection.OpenAsync(cancellationToken);
+        => Items.UpdateItemStoredPathAsync(itemId, storedPath, cancellationToken);
 
-        var command = connection.CreateCommand();
-        command.CommandText =
-            """
-            UPDATE Items
-            SET StoredPath = $storedPath, UpdatedAt = $updatedAt
-            WHERE Id = $id;
-            """;
-        command.Parameters.AddWithValue("$id", itemId.ToString());
-        command.Parameters.AddWithValue("$storedPath", storedPath);
-        command.Parameters.AddWithValue("$updatedAt", ToDb(DateTimeOffset.UtcNow));
-
-        if (await command.ExecuteNonQueryAsync(cancellationToken) != 1)
-        {
-            throw new InvalidOperationException("Item does not exist.");
-        }
-    }
-
-    public async Task UpdateItemGridPositionAsync(
+    public Task UpdateItemGridPositionAsync(
         Guid itemId,
         int? gridColumn,
         int? gridRow,
         CancellationToken cancellationToken = default)
-    {
-        await using var connection = CreateConnection();
-        await connection.OpenAsync(cancellationToken);
+        => Items.UpdateItemGridPositionAsync(itemId, gridColumn, gridRow, cancellationToken);
 
-        var command = connection.CreateCommand();
-        command.CommandText =
-            """
-            UPDATE Items
-            SET GridColumn = $gridColumn,
-                GridRow = $gridRow,
-                UpdatedAt = $updatedAt
-            WHERE Id = $id;
-            """;
-        command.Parameters.AddWithValue("$id", itemId.ToString());
-        command.Parameters.AddWithValue("$gridColumn", (object?)gridColumn ?? DBNull.Value);
-        command.Parameters.AddWithValue("$gridRow", (object?)gridRow ?? DBNull.Value);
-        command.Parameters.AddWithValue("$updatedAt", ToDb(DateTimeOffset.UtcNow));
-
-        if (await command.ExecuteNonQueryAsync(cancellationToken) != 1)
-        {
-            throw new InvalidOperationException("Item does not exist.");
-        }
-    }
-
-    public async Task UpdateItemGridPositionsAsync(
+    public Task UpdateItemGridPositionsAsync(
         IReadOnlyDictionary<Guid, (int GridColumn, int GridRow)> positions,
         CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(positions);
-        if (positions.Count == 0)
-        {
-            return;
-        }
+        => Items.UpdateItemGridPositionsAsync(positions, cancellationToken);
 
-        await using var connection = CreateConnection();
-        await connection.OpenAsync(cancellationToken);
-        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
-
-        var command = connection.CreateCommand();
-        command.Transaction = (SqliteTransaction)transaction;
-        command.CommandText =
-            """
-            UPDATE Items
-            SET GridColumn = $gridColumn,
-                GridRow = $gridRow,
-                UpdatedAt = $updatedAt
-            WHERE Id = $id;
-            """;
-        var idParameter = command.Parameters.Add("$id", SqliteType.Text);
-        var columnParameter = command.Parameters.Add("$gridColumn", SqliteType.Integer);
-        var rowParameter = command.Parameters.Add("$gridRow", SqliteType.Integer);
-        var updatedAtParameter = command.Parameters.Add("$updatedAt", SqliteType.Text);
-        updatedAtParameter.Value = ToDb(DateTimeOffset.UtcNow);
-
-        foreach (var (itemId, position) in positions)
-        {
-            idParameter.Value = itemId.ToString();
-            columnParameter.Value = position.GridColumn;
-            rowParameter.Value = position.GridRow;
-            if (await command.ExecuteNonQueryAsync(cancellationToken) != 1)
-            {
-                throw new InvalidOperationException("Item does not exist.");
-            }
-        }
-
-        await transaction.CommitAsync(cancellationToken);
-    }
-
-    public async Task MoveItemToBoxAsync(
+    public Task MoveItemToBoxAsync(
         DrawerItem item,
         Guid targetBoxId,
         string displayName,
@@ -508,356 +380,131 @@ public sealed class DrawerRepository
         int? gridColumn,
         int? gridRow,
         CancellationToken cancellationToken = default)
-    {
-        await using var connection = CreateConnection();
-        await connection.OpenAsync(cancellationToken);
+        => Items.MoveItemToBoxAsync(item, targetBoxId, displayName, sourcePath, storedPath, sortOrder, gridColumn, gridRow, cancellationToken);
 
-        var command = connection.CreateCommand();
-        command.CommandText =
-            """
-            UPDATE Items
-            SET BoxId = $boxId,
-                DisplayName = $displayName,
-                SourcePath = $sourcePath,
-                StoredPath = $storedPath,
-                SortOrder = $sortOrder,
-                GridColumn = $gridColumn,
-                GridRow = $gridRow,
-                UpdatedAt = $updatedAt
-            WHERE Id = $id;
-            """;
-        command.Parameters.AddWithValue("$id", item.Id.ToString());
-        command.Parameters.AddWithValue("$boxId", targetBoxId.ToString());
-        command.Parameters.AddWithValue("$displayName", displayName);
-        command.Parameters.AddWithValue("$sourcePath", (object?)sourcePath ?? DBNull.Value);
-        command.Parameters.AddWithValue("$storedPath", (object?)storedPath ?? DBNull.Value);
-        command.Parameters.AddWithValue("$sortOrder", sortOrder);
-        command.Parameters.AddWithValue("$gridColumn", (object?)gridColumn ?? DBNull.Value);
-        command.Parameters.AddWithValue("$gridRow", (object?)gridRow ?? DBNull.Value);
-        command.Parameters.AddWithValue("$updatedAt", ToDb(DateTimeOffset.UtcNow));
+    public Task RemoveItemAsync(Guid itemId, CancellationToken cancellationToken = default)
+        => Items.RemoveItemAsync(itemId, cancellationToken);
 
-        if (await command.ExecuteNonQueryAsync(cancellationToken) != 1)
-        {
-            throw new InvalidOperationException("Item does not exist.");
-        }
-    }
+    public Task<int> GetNextItemSortOrderAsync(Guid boxId, CancellationToken cancellationToken = default)
+        => Items.GetNextItemSortOrderAsync(boxId, cancellationToken);
 
-    public async Task RemoveItemAsync(Guid itemId, CancellationToken cancellationToken = default)
-    {
-        await using var connection = CreateConnection();
-        await connection.OpenAsync(cancellationToken);
+    public Task<IReadOnlyList<DrawerItem>> SearchItemsAsync(string query, int limit = 200, CancellationToken cancellationToken = default)
+        => Search.SearchItemsAsync(query, limit, cancellationToken);
 
-        var command = connection.CreateCommand();
-        command.CommandText = "DELETE FROM Items WHERE Id = $id;";
-        command.Parameters.AddWithValue("$id", itemId.ToString());
+    internal static string EscapeLikePattern(string value)
+        => SearchRepository.EscapeLikePattern(value);
 
-        if (await command.ExecuteNonQueryAsync(cancellationToken) != 1)
-        {
-            throw new InvalidOperationException("Item does not exist.");
-        }
-    }
-
-    public async Task<IReadOnlyList<TodoItem>> GetTodosAsync(
+    public Task<IReadOnlyList<TodoItem>> GetTodosAsync(
         Guid boxId,
         CancellationToken cancellationToken = default)
-    {
-        await using var connection = CreateConnection();
-        await connection.OpenAsync(cancellationToken);
+        => Todos.GetTodosAsync(boxId, cancellationToken);
 
-        var command = connection.CreateCommand();
-        command.CommandText =
-            """
-            SELECT Id, BoxId, Title, IsCompleted, SortOrder, CreatedAt, UpdatedAt, CompletedAt, IsArchived, ArchivedAt
-            FROM Todos
-            WHERE BoxId = $boxId AND IsArchived = 0
-            ORDER BY IsCompleted, SortOrder, CreatedAt;
-            """;
-        command.Parameters.AddWithValue("$boxId", boxId.ToString());
+    internal Task<bool> MoveTodoAsync(Guid boxId, Guid itemId, Guid anchorId, bool completed,
+        bool after, CancellationToken token)
+        => Todos.MoveTodoAsync(boxId, itemId, anchorId, completed, after, token);
 
-        var todos = new List<TodoItem>();
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            todos.Add(ReadTodo(reader));
-        }
-
-        return todos;
-    }
-
-    public async Task<IReadOnlyList<TodoItem>> GetArchivedTodosAsync(
+    public Task<IReadOnlyList<TodoItem>> GetArchivedTodosAsync(
         Guid? boxId = null,
         CancellationToken cancellationToken = default)
-    {
-        await using var connection = CreateConnection();
-        await connection.OpenAsync(cancellationToken);
+        => Todos.GetArchivedTodosAsync(boxId, cancellationToken);
 
-        var command = connection.CreateCommand();
-        command.CommandText = boxId is null
-            ? """
-              SELECT Id, BoxId, Title, IsCompleted, SortOrder, CreatedAt, UpdatedAt, CompletedAt, IsArchived, ArchivedAt
-              FROM Todos
-              WHERE IsArchived = 1
-              ORDER BY ArchivedAt DESC, UpdatedAt DESC;
-              """
-            : """
-              SELECT Id, BoxId, Title, IsCompleted, SortOrder, CreatedAt, UpdatedAt, CompletedAt, IsArchived, ArchivedAt
-              FROM Todos
-              WHERE BoxId = $boxId AND IsArchived = 1
-              ORDER BY ArchivedAt DESC, UpdatedAt DESC;
-              """;
-        if (boxId is not null)
-        {
-            command.Parameters.AddWithValue("$boxId", boxId.Value.ToString());
-        }
+    public Task<TodoItem?> GetTodoAsync(Guid todoId, CancellationToken cancellationToken = default)
+        => Todos.GetTodoAsync(todoId, cancellationToken);
 
-        var todos = new List<TodoItem>();
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            todos.Add(ReadTodo(reader));
-        }
+    public Task AddTodoAsync(TodoItem todo, CancellationToken cancellationToken = default)
+        => Todos.AddTodoAsync(todo, cancellationToken);
 
-        return todos;
-    }
-
-    public async Task<TodoItem?> GetTodoAsync(Guid todoId, CancellationToken cancellationToken = default)
-    {
-        await using var connection = CreateConnection();
-        await connection.OpenAsync(cancellationToken);
-
-        var command = connection.CreateCommand();
-        command.CommandText =
-            """
-            SELECT Id, BoxId, Title, IsCompleted, SortOrder, CreatedAt, UpdatedAt, CompletedAt, IsArchived, ArchivedAt
-            FROM Todos
-            WHERE Id = $id;
-            """;
-        command.Parameters.AddWithValue("$id", todoId.ToString());
-
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        return await reader.ReadAsync(cancellationToken) ? ReadTodo(reader) : null;
-    }
-
-    public async Task AddTodoAsync(TodoItem todo, CancellationToken cancellationToken = default)
-    {
-        await using var connection = CreateConnection();
-        await connection.OpenAsync(cancellationToken);
-
-        var command = connection.CreateCommand();
-        command.CommandText =
-            """
-            INSERT INTO Todos (
-                Id, BoxId, Title, IsCompleted, IsArchived, SortOrder,
-                CreatedAt, UpdatedAt, CompletedAt, ArchivedAt)
-            VALUES (
-                $id, $boxId, $title, $isCompleted, $isArchived, $sortOrder,
-                $createdAt, $updatedAt, $completedAt, $archivedAt);
-            """;
-        command.Parameters.AddWithValue("$id", todo.Id.ToString());
-        command.Parameters.AddWithValue("$boxId", todo.BoxId.ToString());
-        command.Parameters.AddWithValue("$title", todo.Title);
-        command.Parameters.AddWithValue("$isCompleted", todo.IsCompleted ? 1 : 0);
-        command.Parameters.AddWithValue("$isArchived", todo.IsArchived ? 1 : 0);
-        command.Parameters.AddWithValue("$sortOrder", todo.SortOrder);
-        command.Parameters.AddWithValue("$createdAt", ToDb(todo.CreatedAt));
-        command.Parameters.AddWithValue("$updatedAt", ToDb(todo.UpdatedAt));
-        command.Parameters.AddWithValue(
-            "$completedAt",
-            todo.CompletedAt is null ? DBNull.Value : ToDb(todo.CompletedAt.Value));
-        command.Parameters.AddWithValue(
-            "$archivedAt",
-            todo.ArchivedAt is null ? DBNull.Value : ToDb(todo.ArchivedAt.Value));
-
-        await command.ExecuteNonQueryAsync(cancellationToken);
-    }
-
-    public async Task<int> ArchiveCompletedTodosAsync(
+    public Task<int> ArchiveCompletedTodosAsync(
         Guid boxId,
         DateTimeOffset archivedAt,
         CancellationToken cancellationToken = default)
-    {
-        await using var connection = CreateConnection();
-        await connection.OpenAsync(cancellationToken);
+        => Todos.ArchiveCompletedTodosAsync(boxId, archivedAt, cancellationToken);
 
-        var command = connection.CreateCommand();
-        command.CommandText =
-            """
-            UPDATE Todos
-            SET IsArchived = 1,
-                ArchivedAt = $archivedAt,
-                UpdatedAt = $archivedAt
-            WHERE BoxId = $boxId
-              AND IsCompleted = 1
-              AND IsArchived = 0;
-            """;
-        command.Parameters.AddWithValue("$boxId", boxId.ToString());
-        command.Parameters.AddWithValue("$archivedAt", ToDb(archivedAt));
-
-        return await command.ExecuteNonQueryAsync(cancellationToken);
-    }
-
-    public async Task UpdateTodoArchiveStateAsync(
+    public Task UpdateTodoArchiveStateAsync(
         Guid todoId,
         bool isArchived,
         DateTimeOffset? archivedAt,
         DateTimeOffset updatedAt,
         CancellationToken cancellationToken = default)
-    {
-        await using var connection = CreateConnection();
-        await connection.OpenAsync(cancellationToken);
+        => Todos.UpdateTodoArchiveStateAsync(todoId, isArchived, archivedAt, updatedAt, cancellationToken);
 
-        var command = connection.CreateCommand();
-        command.CommandText =
-            """
-            UPDATE Todos
-            SET IsArchived = $isArchived,
-                ArchivedAt = $archivedAt,
-                UpdatedAt = $updatedAt
-            WHERE Id = $id;
-            """;
-        command.Parameters.AddWithValue("$id", todoId.ToString());
-        command.Parameters.AddWithValue("$isArchived", isArchived ? 1 : 0);
-        command.Parameters.AddWithValue(
-            "$archivedAt",
-            archivedAt is null ? DBNull.Value : ToDb(archivedAt.Value));
-        command.Parameters.AddWithValue("$updatedAt", ToDb(updatedAt));
-
-        if (await command.ExecuteNonQueryAsync(cancellationToken) != 1)
-        {
-            throw new InvalidOperationException("Todo does not exist.");
-        }
-    }
-
-    public async Task UpdateTodoCompletionAsync(
+    public Task UpdateTodoCompletionAsync(
         Guid todoId,
         bool isCompleted,
         DateTimeOffset? completedAt,
         DateTimeOffset updatedAt,
         CancellationToken cancellationToken = default)
-    {
-        await using var connection = CreateConnection();
-        await connection.OpenAsync(cancellationToken);
+        => Todos.UpdateTodoCompletionAsync(todoId, isCompleted, completedAt, updatedAt, cancellationToken);
 
-        var command = connection.CreateCommand();
-        command.CommandText =
-            """
-            UPDATE Todos
-            SET IsCompleted = $isCompleted,
-                CompletedAt = $completedAt,
-                UpdatedAt = $updatedAt
-            WHERE Id = $id;
-            """;
-        command.Parameters.AddWithValue("$id", todoId.ToString());
-        command.Parameters.AddWithValue("$isCompleted", isCompleted ? 1 : 0);
-        command.Parameters.AddWithValue(
-            "$completedAt",
-            completedAt is null ? DBNull.Value : ToDb(completedAt.Value));
-        command.Parameters.AddWithValue("$updatedAt", ToDb(updatedAt));
+    public Task UpdateTodoTitleAsync(
+        Guid todoId,
+        string title,
+        string expectedTitle,
+        DateTimeOffset updatedAt,
+        CancellationToken cancellationToken = default)
+        => Todos.UpdateTodoTitleAsync(todoId, title, expectedTitle, updatedAt, cancellationToken);
 
-        if (await command.ExecuteNonQueryAsync(cancellationToken) != 1)
-        {
-            throw new InvalidOperationException("Todo does not exist.");
-        }
-    }
+    public Task RemoveTodoAsync(Guid todoId, CancellationToken cancellationToken = default, bool? expectedArchived = null)
+        => Todos.RemoveTodoAsync(todoId, cancellationToken, expectedArchived);
 
-    public async Task RemoveTodoAsync(Guid todoId, CancellationToken cancellationToken = default)
-    {
-        await using var connection = CreateConnection();
-        await connection.OpenAsync(cancellationToken);
-
-        var command = connection.CreateCommand();
-        command.CommandText = "DELETE FROM Todos WHERE Id = $id;";
-        command.Parameters.AddWithValue("$id", todoId.ToString());
-
-        if (await command.ExecuteNonQueryAsync(cancellationToken) != 1)
-        {
-            throw new InvalidOperationException("Todo does not exist.");
-        }
-    }
-
-    public async Task<string?> GetSettingAsync(string key, CancellationToken cancellationToken = default)
-    {
-        await using var connection = CreateConnection();
-        await connection.OpenAsync(cancellationToken);
-
-        var command = connection.CreateCommand();
-        command.CommandText = "SELECT Value FROM AppSettings WHERE Key = $key;";
-        command.Parameters.AddWithValue("$key", key);
-
-        var value = await command.ExecuteScalarAsync(cancellationToken);
-        return value as string;
-    }
-
-    public async Task SetSettingAsync(string key, string value, CancellationToken cancellationToken = default)
-    {
-        await using var connection = CreateConnection();
-        await connection.OpenAsync(cancellationToken);
-
-        var command = connection.CreateCommand();
-        command.CommandText =
-            """
-            INSERT INTO AppSettings (Key, Value)
-            VALUES ($key, $value)
-            ON CONFLICT(Key) DO UPDATE SET Value = excluded.Value;
-            """;
-        command.Parameters.AddWithValue("$key", key);
-        command.Parameters.AddWithValue("$value", value);
-
-        await command.ExecuteNonQueryAsync(cancellationToken);
-    }
-
-    public async Task<bool> DeleteSettingAsync(string key, CancellationToken cancellationToken = default)
-    {
-        await using var connection = CreateConnection();
-        await connection.OpenAsync(cancellationToken);
-
-        var command = connection.CreateCommand();
-        command.CommandText = "DELETE FROM AppSettings WHERE Key = $key;";
-        command.Parameters.AddWithValue("$key", key);
-        return await command.ExecuteNonQueryAsync(cancellationToken) > 0;
-    }
-
-    public async Task<int> GetNextBoxSortOrderAsync(CancellationToken cancellationToken = default)
-    {
-        await using var connection = CreateConnection();
-        await connection.OpenAsync(cancellationToken);
-
-        var command = connection.CreateCommand();
-        command.CommandText = "SELECT COALESCE(MAX(SortOrder), -1) + 1 FROM Boxes;";
-        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken));
-    }
-
-    public async Task<int> GetNextItemSortOrderAsync(Guid boxId, CancellationToken cancellationToken = default)
-    {
-        await using var connection = CreateConnection();
-        await connection.OpenAsync(cancellationToken);
-
-        var command = connection.CreateCommand();
-        command.CommandText = "SELECT COALESCE(MAX(SortOrder), -1) + 1 FROM Items WHERE BoxId = $boxId;";
-        command.Parameters.AddWithValue("$boxId", boxId.ToString());
-        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken));
-    }
-
-    public async Task<int> GetNextTodoSortOrderAsync(
+    public Task<int> GetNextTodoSortOrderAsync(
         Guid boxId,
         CancellationToken cancellationToken = default)
-    {
-        await using var connection = CreateConnection();
-        await connection.OpenAsync(cancellationToken);
+        => Todos.GetNextTodoSortOrderAsync(boxId, cancellationToken);
 
-        var command = connection.CreateCommand();
-        command.CommandText = "SELECT COALESCE(MAX(SortOrder), -1) + 1 FROM Todos WHERE BoxId = $boxId;";
-        command.Parameters.AddWithValue("$boxId", boxId.ToString());
-        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken));
-    }
+    internal Task AddPendingFileOperationAsync(
+        PendingFileOperation operation,
+        CancellationToken cancellationToken = default,
+        int capacity = int.MaxValue)
+        => Journal.AddPendingFileOperationAsync(operation, cancellationToken, capacity);
+
+    internal Task<IReadOnlyList<PendingFileOperation>> GetPendingFileOperationsAsync(
+        CancellationToken cancellationToken = default)
+        => Journal.GetPendingFileOperationsAsync(cancellationToken);
+
+    internal Task RemovePendingFileOperationAsync(
+        Guid operationId,
+        CancellationToken cancellationToken = default)
+        => Journal.RemovePendingFileOperationAsync(operationId, cancellationToken);
+
+    internal Task BeginFileOperationCompensationAsync(Guid operationId)
+        => Journal.BeginFileOperationCompensationAsync(operationId);
+
+    internal Task CompletePendingFileOperationAsync(
+        PendingFileOperation operation,
+        CancellationToken cancellationToken = default)
+        => Journal.CompletePendingFileOperationAsync(operation, cancellationToken);
+
+    internal Task<bool> RemoveMissingItemUnlessPendingAsync(
+        Guid itemId,
+        string storedPath,
+        CancellationToken cancellationToken = default)
+        => Journal.RemoveMissingItemUnlessPendingAsync(itemId, storedPath, cancellationToken);
+
+    public Task<string?> GetSettingAsync(string key, CancellationToken cancellationToken = default)
+        => Settings.GetSettingAsync(key, cancellationToken);
+
+    public Task<IReadOnlyDictionary<string, string>> GetAllSettingsAsync(CancellationToken cancellationToken = default)
+        => Settings.GetAllSettingsAsync(cancellationToken);
+
+    public Task SetSettingAsync(string key, string value, CancellationToken cancellationToken = default)
+        => Settings.SetSettingAsync(key, value, cancellationToken);
+
+    public Task<bool> DeleteSettingAsync(string key, CancellationToken cancellationToken = default)
+        => Settings.DeleteSettingAsync(key, cancellationToken);
 
     /// <summary>
     /// SQLite C 结果码 SQLITE_CANTOPEN。
     /// </summary>
     private const int SqliteErrorUnableToOpen = 14;
 
-    private SqliteConnection CreateConnection()
+    private SqliteConnection CreateConnection(bool allowMigrationLock = false)
     {
+        if (_migrationWriteLockHeld && !allowMigrationLock)
+        {
+            throw new InvalidOperationException(Strings.Get("DataMigrationIsFinishingTryThisOperationLater"));
+        }
+
         var builder = new SqliteConnectionStringBuilder
         {
             DataSource = _databasePath,
@@ -876,17 +523,17 @@ public sealed class DrawerRepository
     private InvalidOperationException CreateDatabaseAccessException(string databaseDirectory, Exception exception)
     {
         return new InvalidOperationException(
-            "无法打开或写入 SQLite 数据库。"
+            Strings.Get("CannotOpenOrWriteToTheSQLiteDatabase")
             + Environment.NewLine
-            + "数据库: "
+            + Strings.Get("Database")
             + _databasePath
             + Environment.NewLine
-            + "目录: "
+            + Strings.Get("Folder2")
             + databaseDirectory
             + Environment.NewLine
-            + "请确认该目录可写，或设置环境变量 "
+            + Strings.Get("MakeSureThisFolderIsWritableOrSetThe")
             + AppPaths.DataDirectoryEnvironmentVariableName
-            + " 指向可写路径。",
+            + Strings.Get("ToAWritablePath"),
             exception);
     }
 
@@ -900,6 +547,27 @@ public sealed class DrawerRepository
 
         // 目录创建失败、只读卷、路径冲突等 IO 问题同样应给出可操作的数据目录提示。
         return exception is IOException or UnauthorizedAccessException;
+    }
+
+    internal static async Task CheckSqliteCompatibilityAsync(
+        SqliteConnection connection, string version, CancellationToken cancellationToken)
+    {
+        // Settings use UPSERT. JSON support varies by build even at the same version.
+        if (Version.TryParse(version, out var parsed) && parsed < new Version(3, 24))
+            throw new SqliteCompatibilityException(Strings.Format("SqliteVersionTooOld", version));
+
+        using var command = connection.CreateCommand();
+        command.CommandText = """SELECT json_extract(value, '$.id') FROM json_each('[{"id":1}]');""";
+        try
+        {
+            await command.ExecuteScalarAsync(cancellationToken);
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode == 1 &&
+            (ex.Message.Contains("no such table: json_each", StringComparison.OrdinalIgnoreCase) ||
+             ex.Message.Contains("no such function: json_extract", StringComparison.OrdinalIgnoreCase)))
+        {
+            throw new SqliteCompatibilityException(Strings.Format("SqliteJsonUnavailable", version), ex);
+        }
     }
 
     private static async Task ExecuteNonQueryAsync(
@@ -938,56 +606,40 @@ public sealed class DrawerRepository
         await alterCommand.ExecuteNonQueryAsync(cancellationToken);
     }
 
-    private static Box ReadBox(SqliteDataReader reader)
+    private static async Task RecoverLegacyTodosAsync(
+        SqliteConnection connection,
+        CancellationToken cancellationToken)
     {
-        return new Box(
-            Guid.Parse(reader.GetString(0)),
-            reader.GetString(1),
-            (BoxType)reader.GetInt32(2),
-            reader.IsDBNull(3) ? null : reader.GetString(3),
-            reader.GetInt32(4),
-            FromDb(reader.GetString(5)),
-            FromDb(reader.GetString(6)));
-    }
+        // Pre-box versions stored global tasks. Also repair databases opened by
+        // versions that added BoxId without assigning those existing rows.
+        using var hasLegacy = connection.CreateCommand();
+        hasLegacy.CommandText = "SELECT EXISTS (SELECT 1 FROM Todos WHERE BoxId IS NULL);";
+        if (Convert.ToInt32(await hasLegacy.ExecuteScalarAsync(cancellationToken)) == 0) return;
 
-    private static DrawerItem ReadItem(SqliteDataReader reader)
-    {
-        return new DrawerItem(
-            Guid.Parse(reader.GetString(0)),
-            Guid.Parse(reader.GetString(1)),
-            reader.GetString(2),
-            (ItemKind)reader.GetInt32(3),
-            reader.IsDBNull(4) ? null : reader.GetString(4),
-            reader.IsDBNull(5) ? null : reader.GetString(5),
-            reader.GetInt32(6),
-            FromDb(reader.GetString(7)),
-            FromDb(reader.GetString(8)),
-            reader.IsDBNull(9) ? null : reader.GetInt32(9),
-            reader.IsDBNull(10) ? null : reader.GetInt32(10));
-    }
+        await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        hasLegacy.Transaction = transaction;
+        // A simultaneous initialization may have recovered them while we waited.
+        if (Convert.ToInt32(await hasLegacy.ExecuteScalarAsync(cancellationToken)) == 0) return;
 
-    private static TodoItem ReadTodo(SqliteDataReader reader)
-    {
-        return new TodoItem(
-            Guid.Parse(reader.GetString(0)),
-            Guid.Parse(reader.GetString(1)),
-            reader.GetString(2),
-            reader.GetInt32(3) != 0,
-            reader.GetInt32(4),
-            FromDb(reader.GetString(5)),
-            FromDb(reader.GetString(6)),
-            reader.IsDBNull(7) ? null : FromDb(reader.GetString(7)),
-            reader.GetInt32(8) != 0,
-            reader.IsDBNull(9) ? null : FromDb(reader.GetString(9)));
-    }
+        var boxId = Guid.NewGuid().ToString();
+        using var createBox = connection.CreateCommand();
+        createBox.Transaction = transaction;
+        createBox.CommandText = """
+            INSERT INTO Boxes (Id, Name, Type, StoragePath, SortOrder, CreatedAt, UpdatedAt)
+            VALUES ($id, $name, $type, NULL,
+                (SELECT COALESCE(MAX(SortOrder), -1) + 1 FROM Boxes), $now, $now);
+            """;
+        createBox.Parameters.AddWithValue("$id", boxId);
+        createBox.Parameters.AddWithValue("$name", Strings.Get("RecoveredTaskBox"));
+        createBox.Parameters.AddWithValue("$type", (int)BoxType.Todo);
+        createBox.Parameters.AddWithValue("$now", ToDb(DateTimeOffset.UtcNow));
+        await createBox.ExecuteNonQueryAsync(cancellationToken);
 
-    private static string ToDb(DateTimeOffset value)
-    {
-        return value.ToUniversalTime().ToString("O");
-    }
-
-    private static DateTimeOffset FromDb(string value)
-    {
-        return DateTimeOffset.Parse(value);
+        using var assignTasks = connection.CreateCommand();
+        assignTasks.Transaction = transaction;
+        assignTasks.CommandText = "UPDATE Todos SET BoxId = $boxId WHERE BoxId IS NULL;";
+        assignTasks.Parameters.AddWithValue("$boxId", boxId);
+        await assignTasks.ExecuteNonQueryAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
     }
 }

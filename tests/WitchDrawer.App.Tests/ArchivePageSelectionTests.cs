@@ -15,6 +15,7 @@ public sealed class ArchivePageSelectionTests
     public async Task LoadAsync_FirstLaunchShowsAboutPageAndRemembersIt()
     {
         var root = Path.Combine(Path.GetTempPath(), "WitchDrawerTests", Guid.NewGuid().ToString("N"));
+        MainViewModel? viewModel = null;
         try
         {
             var paths = new AppPaths(root);
@@ -25,10 +26,11 @@ public sealed class ArchivePageSelectionTests
             var launcher = new NoOpFileLauncher();
             var visualStyleStore = new BoxVisualStyleStore(drawerService, logger);
             var quickPanel = new QuickPanelViewModel(drawerService, launcher, logger, visualStyleStore);
-            var viewModel = new MainViewModel(
+            viewModel = MainViewModelFactory.Create(
                 drawerService,
                 new TodoService(repository),
                 launcher,
+                new WitchDrawer.Native.Files.ShellChangeNotifierService(),
                 logger,
                 quickPanel,
                 new UpdateService(logger),
@@ -38,7 +40,8 @@ public sealed class ArchivePageSelectionTests
                 new DataStorageMigrationService(
                     paths,
                     repository,
-                    new StorageLocationStore(Path.Combine(root, "storage-location.json"))));
+                    new StorageLocationStore(Path.Combine(root, "storage-location.json"))),
+                new AutoHideSettingsStore(drawerService));
 
             await viewModel.LoadAsync();
 
@@ -55,10 +58,8 @@ public sealed class ArchivePageSelectionTests
         }
         finally
         {
-            if (Directory.Exists(root))
-            {
-                Directory.Delete(root, recursive: true);
-            }
+            if (viewModel is not null) await viewModel.WaitForPendingLoadsAsync();
+            await TestDirectoryCleanup.DeleteAsync(root);
         }
     }
 
@@ -66,6 +67,7 @@ public sealed class ArchivePageSelectionTests
     public async Task ShowArchiveCommand_ClearsSelectedBox()
     {
         var root = Path.Combine(Path.GetTempPath(), "WitchDrawerTests", Guid.NewGuid().ToString("N"));
+        MainViewModel? viewModel = null;
         try
         {
             var paths = new AppPaths(root);
@@ -76,10 +78,11 @@ public sealed class ArchivePageSelectionTests
             var launcher = new NoOpFileLauncher();
             var visualStyleStore = new BoxVisualStyleStore(drawerService, logger);
             var quickPanel = new QuickPanelViewModel(drawerService, launcher, logger, visualStyleStore);
-            var viewModel = new MainViewModel(
+            viewModel = MainViewModelFactory.Create(
                 drawerService,
                 new TodoService(repository),
                 launcher,
+                new WitchDrawer.Native.Files.ShellChangeNotifierService(),
                 logger,
                 quickPanel,
                 new UpdateService(logger),
@@ -89,7 +92,8 @@ public sealed class ArchivePageSelectionTests
                 new DataStorageMigrationService(
                     paths,
                     repository,
-                    new StorageLocationStore(Path.Combine(root, "storage-location.json"))));
+                    new StorageLocationStore(Path.Combine(root, "storage-location.json"))),
+                new AutoHideSettingsStore(drawerService));
 
             await viewModel.CreateDrawerBoxCommand.ExecuteAsync(null);
             Assert.NotNull(viewModel.SelectedBox);
@@ -105,10 +109,8 @@ public sealed class ArchivePageSelectionTests
         }
         finally
         {
-            if (Directory.Exists(root))
-            {
-                Directory.Delete(root, recursive: true);
-            }
+            if (viewModel is not null) await viewModel.WaitForPendingLoadsAsync();
+            await TestDirectoryCleanup.DeleteAsync(root);
         }
     }
 
@@ -116,6 +118,7 @@ public sealed class ArchivePageSelectionTests
     public async Task ShowSettingsAndAboutCommands_ClearSelectedBox()
     {
         var root = Path.Combine(Path.GetTempPath(), "WitchDrawerTests", Guid.NewGuid().ToString("N"));
+        MainViewModel? viewModel = null;
         try
         {
             var paths = new AppPaths(root);
@@ -126,10 +129,11 @@ public sealed class ArchivePageSelectionTests
             var launcher = new NoOpFileLauncher();
             var visualStyleStore = new BoxVisualStyleStore(drawerService, logger);
             var quickPanel = new QuickPanelViewModel(drawerService, launcher, logger, visualStyleStore);
-            var viewModel = new MainViewModel(
+            viewModel = MainViewModelFactory.Create(
                 drawerService,
                 new TodoService(repository),
                 launcher,
+                new WitchDrawer.Native.Files.ShellChangeNotifierService(),
                 logger,
                 quickPanel,
                 new UpdateService(logger),
@@ -139,12 +143,13 @@ public sealed class ArchivePageSelectionTests
                 new DataStorageMigrationService(
                     paths,
                     repository,
-                    new StorageLocationStore(Path.Combine(root, "storage-location.json"))));
+                    new StorageLocationStore(Path.Combine(root, "storage-location.json"))),
+                new AutoHideSettingsStore(drawerService));
 
             await viewModel.CreateDrawerBoxCommand.ExecuteAsync(null);
             Assert.NotNull(viewModel.SelectedBox);
 
-            viewModel.ShowSettingsCommand.Execute(null);
+            await viewModel.ShowSettingsCommand.ExecuteAsync(null);
 
             Assert.True(viewModel.IsSettingsPage);
             Assert.Null(viewModel.SelectedBox);
@@ -161,19 +166,15 @@ public sealed class ArchivePageSelectionTests
         }
         finally
         {
-            if (Directory.Exists(root))
-            {
-                Directory.Delete(root, recursive: true);
-            }
+            if (viewModel is not null) await viewModel.WaitForPendingLoadsAsync();
+            await TestDirectoryCleanup.DeleteAsync(root);
         }
     }
 
     private static async Task SelectFirstBoxAsync(MainViewModel viewModel)
     {
         viewModel.SelectedBox = viewModel.Boxes.First();
-        // SelectedBox setter queues a fire-and-forget items load; give it a moment
-        // so the SQLite connection is released before temp directory cleanup.
-        await Task.Delay(200);
+        await viewModel.WaitForPendingLoadsAsync();
     }
 
     private sealed class NoOpFileLauncher : IFileLauncher

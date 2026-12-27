@@ -7,7 +7,7 @@ public sealed class LayoutBackupSlotPresentationTests
     [Fact]
     public void EmptySlot_ShowsRecordOnly()
     {
-        var presentation = MainWindow.GetLayoutBackupSlotPresentation(hasBackup: false);
+        var presentation = WitchDrawer.App.Views.LayoutBackupCard.GetLayoutBackupSlotPresentation(hasBackup: false);
 
         Assert.Equal("未记录", presentation.StatusText);
         Assert.Equal("记录", presentation.RecordButtonText);
@@ -18,7 +18,7 @@ public sealed class LayoutBackupSlotPresentationTests
     [Fact]
     public void RecordedSlot_ShowsRecordedOverwriteAndRestore()
     {
-        var presentation = MainWindow.GetLayoutBackupSlotPresentation(hasBackup: true);
+        var presentation = WitchDrawer.App.Views.LayoutBackupCard.GetLayoutBackupSlotPresentation(hasBackup: true);
 
         Assert.Equal("已记录", presentation.StatusText);
         Assert.Equal("覆盖", presentation.RecordButtonText);

@@ -1,3 +1,5 @@
+using WitchDrawer.Core.Models;
+
 namespace WitchDrawer.App.ViewModels;
 
 /// <summary>
@@ -14,6 +16,9 @@ public sealed record BoxSizeModeState(bool IsFixed, int Columns, int Rows)
     public const int MaxRows = 1000;
 
     public static BoxSizeModeState Adaptive { get; } = new(IsFixed: false, Columns: 4, Rows: 4);
+
+    internal static bool Supports(BoxType type) =>
+        type is BoxType.Normal or BoxType.Pixel or BoxType.Mapping;
 
     public string Serialize() => IsFixed ? $"Fixed:{Columns}:{Rows}" : "Adaptive";
 

@@ -1,3 +1,4 @@
+using WitchDrawer.Core.Localization;
 using System.ComponentModel;
 using System.Diagnostics;
 
@@ -34,12 +35,12 @@ public static class WindowsFileShellActions
     {
         if (!CanRunAsAdministrator(path, isDirectory: false))
         {
-            throw new InvalidOperationException("该项目不支持管理员启动。");
+            throw new InvalidOperationException(Strings.Get("ThisItemCannotBeLaunchedAsAdministrator"));
         }
 
         try
         {
-            Process.Start(new ProcessStartInfo
+            using var process = Process.Start(new ProcessStartInfo
             {
                 FileName = Path.GetFullPath(path),
                 UseShellExecute = true,
@@ -55,19 +56,44 @@ public static class WindowsFileShellActions
 
     public static void RevealInFileExplorer(string path)
     {
-        Process.Start(CreateRevealStartInfo(path));
+        using var process = Process.Start(CreateRevealStartInfo(path));
+    }
+
+    public static Task<bool> RunAsAdministratorAsync(string path, CancellationToken cancellationToken = default)
+        => StaShellWorker.RunAsync(() => TryRunAsAdministrator(path), cancellationToken);
+
+    public static Task RevealAsync(string path, CancellationToken cancellationToken = default)
+        => StaShellWorker.RunAsync(() =>
+        {
+            if (!File.Exists(path) && !Directory.Exists(path)) throw new FileNotFoundException(Strings.Get("TheFileOrFolderNoLongerExists"), path);
+            RevealInFileExplorer(path);
+            return true;
+        }, cancellationToken);
+
+    public static bool IsShortcut(string path) => path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)
+        || path.EndsWith(".url", StringComparison.OrdinalIgnoreCase);
+
+    public static Task<string> GetShortcutTargetAsync(string path, CancellationToken cancellationToken = default)
+        => StaShellWorker.RunAsync(() => ResolveShortcutTarget(path), cancellationToken);
+
+    internal static string ResolveShortcutTarget(string path)
+    {
+        var raw = ShellIconExtractor.TryGetShortcutTargetPath(path);
+        if (string.IsNullOrWhiteSpace(raw)) throw new IOException(Strings.Get("TheShortcutHasNoAccessibleLocalTarget"));
+        if (Uri.TryCreate(raw, UriKind.Absolute, out var uri) && !uri.IsFile)
+            throw new IOException(Strings.Get("ThisShortcutPointsToAWebsiteOrSystemApp"));
+        var target = Uri.TryCreate(raw, UriKind.Absolute, out uri) && uri.IsFile ? uri.LocalPath : raw;
+        target = Environment.ExpandEnvironmentVariables(target);
+        if (!Path.IsPathFullyQualified(target)) target = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, target);
+        target = Path.GetFullPath(target);
+        if (!File.Exists(target) && !Directory.Exists(target)) throw new FileNotFoundException(Strings.Get("TheShortcutTargetNoLongerExists"), target);
+        return target;
     }
 
     internal static ProcessStartInfo CreateRevealStartInfo(string path)
     {
         var fullPath = Path.GetFullPath(path);
-        return Directory.Exists(fullPath)
-            ? new ProcessStartInfo
-            {
-                FileName = fullPath,
-                UseShellExecute = true
-            }
-            : new ProcessStartInfo
+        return new ProcessStartInfo
             {
                 FileName = "explorer.exe",
                 Arguments = $"/select,\"{fullPath}\"",

@@ -28,6 +28,16 @@ public sealed class ShellIconProviderTests
     }
 
     [Fact]
+    public async Task GetIconAsync_OnlyMarksIconsOfUnreachableFilesAsFallback()
+    {
+        var missing = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".txt");
+
+        Assert.True(ShellIconProvider.IsFallback(await ShellIconProvider.GetIconAsync(missing, false, 32)));
+        Assert.False(ShellIconProvider.IsFallback(
+            await ShellIconProvider.GetIconAsync(Environment.ProcessPath, false, 32)));
+    }
+
+    [Fact]
     public async Task GetIconAsync_LnkShortcut_PreservesTheConfiguredIconIndex()
     {
         var iconLibrary = Path.Combine(

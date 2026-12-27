@@ -1,5 +1,6 @@
 using System.IO;
 using System.Xml.Linq;
+using WitchDrawer.App.Views;
 
 namespace WitchDrawer.App.Tests;
 
@@ -13,7 +14,7 @@ public sealed class AboutPageSupportLinkTests
     [Fact]
     public void AboutPage_ContainsOfficialSupportLink()
     {
-        var document = XDocument.Load(GetMainWindowXamlPath());
+        var document = XDocument.Load(GetAboutPageXamlPath());
         var supportButton = Assert.Single(
             document.Descendants(PresentationNamespace + "Button"),
             element => (string?)element.Attribute("Click") == "OnOpenSupportLinkClicked");
@@ -25,24 +26,39 @@ public sealed class AboutPageSupportLinkTests
             element => (string?)element.Attribute(XamlNamespace + "Name") == "DeveloperCard");
         var acknowledgementNote = Assert.Single(
             supportCard.Descendants(PresentationNamespace + "TextBlock"),
-            element => ((string?)element.Attribute("Text"))?.Contains("备注你的 ID") == true);
+            element => (string?)element.Attribute("Text") == "{loc:Text IncludeYourIDWhenSponsoringToBeAddedTo}");
         var aboutScrollViewer = Assert.Single(
             supportButton.Ancestors(PresentationNamespace + "ScrollViewer"));
 
-        Assert.Equal("前往赞助页面", (string?)supportButton.Attribute("Content"));
-        Assert.Equal("https://www.witchcat.cn/zh/support", MainWindow.SupportPageUri);
+        Assert.Equal("{loc:Text VisitSponsorshipPage}", (string?)supportButton.Attribute("Content"));
+        Assert.Equal("https://www.witchcat.cn/zh/support", AboutPageView.SupportPageUri);
         Assert.Contains(supportButton, supportCard.Descendants(PresentationNamespace + "Button"));
         Assert.DoesNotContain(supportButton, developerCard.Descendants(PresentationNamespace + "Button"));
         Assert.True(supportCard.IsBefore(developerCard), "The support card should appear above the developer card.");
-        Assert.Equal("赞助时请备注你的 ID，可加入鸣谢名单。", (string?)acknowledgementNote.Attribute("Text"));
+        Assert.Equal("{loc:Text IncludeYourIDWhenSponsoringToBeAddedTo}", (string?)acknowledgementNote.Attribute("Text"));
         Assert.Equal("False", (string?)aboutScrollViewer.Attribute("CanContentScroll"));
         Assert.Equal("VerticalOnly", (string?)aboutScrollViewer.Attribute("PanningMode"));
-        Assert.Contains(
-            aboutScrollViewer.Descendants(PresentationNamespace + "Style"),
-            style => ((string?)style.Attribute("BasedOn"))?.Contains("DrawerScrollBarStyle") == true);
+        Assert.Equal("{StaticResource DrawerScrollViewerStyle}", (string?)aboutScrollViewer.Attribute("Style"));
     }
 
-    private static string GetMainWindowXamlPath() =>
+    [Fact]
+    public void AboutPage_ContainsDiagnosticLogExportWithPrivacyNotice()
+    {
+        var document = XDocument.Load(GetAboutPageXamlPath());
+        var exportButton = Assert.Single(
+            document.Descendants(PresentationNamespace + "Button"),
+            element => (string?)element.Attribute(XamlNamespace + "Name") == "ExportDiagnosticLogsButton");
+        var privacyNotice = Assert.Single(
+            document.Descendants(PresentationNamespace + "TextBlock"),
+            element => (string?)element.Attribute("Text") == "{loc:Text ExcludesTheDatabaseAndUserFilesLogsMayInclude}");
+
+        Assert.Equal("{loc:Text ExportDiagnosticLogs}", (string?)exportButton.Attribute("Content"));
+        Assert.Equal("OnExportDiagnosticLogsClick", (string?)exportButton.Attribute("Click"));
+        Assert.NotEmpty(exportButton.Ancestors(PresentationNamespace + "ScrollViewer"));
+        Assert.NotEmpty(privacyNotice.Ancestors(PresentationNamespace + "ScrollViewer"));
+    }
+
+    private static string GetAboutPageXamlPath() =>
         Path.GetFullPath(
             Path.Combine(
                 AppContext.BaseDirectory,
@@ -53,5 +69,6 @@ public sealed class AboutPageSupportLinkTests
                 "..",
                 "src",
                 "WitchDrawer.App",
-                "MainWindow.xaml"));
+                "Views",
+                "AboutPageView.xaml"));
 }

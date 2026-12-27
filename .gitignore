@@ -1,4 +1,6 @@
 bin/
+bin-verify/
+bin-investigation/
 obj/
 .vs/
 .idea/
@@ -16,6 +18,8 @@ publish/
 
 # 本地调试截图与辅助脚本，不入库
 artifacts/
+/.artifacts/
 
-# 本地 AI 助手会话数据
+# 本地 AI 助手会话数据与代码索引
 .zcode/
+.codegraph/

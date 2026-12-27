@@ -13,25 +13,26 @@ public sealed class SettingsToggleTemplateTests
     [Fact]
     public void SettingsBinaryActions_UseBoundToggleButtons()
     {
-        var document = XDocument.Load(GetMainWindowXamlPath());
+        var document = XDocument.Load(GetSettingsPageXamlPath());
+        var styles = XDocument.Load(GetSettingsCardStylesXamlPath());
         var style = Assert.Single(
-            document.Descendants(PresentationNamespace + "Style"),
+            styles.Descendants(PresentationNamespace + "Style"),
             element => (string?)element.Attribute(XamlNamespace + "Key") == "SettingsToggleButtonStyle");
         var toggles = document.Descendants(PresentationNamespace + "ToggleButton").ToArray();
 
         Assert.Equal("{x:Type ToggleButton}", (string?)style.Attribute("TargetType"));
         Assert.Contains(toggles, element =>
-            (string?)element.Attribute("IsChecked") == "{Binding LaunchOnStartup, Mode=OneWay}" &&
-            (string?)element.Attribute("Command") == "{Binding ToggleLaunchOnStartupCommand}");
+            (string?)element.Attribute("IsChecked") == "{Binding Settings.LaunchOnStartup, Mode=OneWay}" &&
+            (string?)element.Attribute("Command") == "{Binding Settings.ToggleLaunchOnStartupCommand}");
         Assert.Contains(toggles, element =>
-            (string?)element.Attribute("IsChecked") == "{Binding AreDesktopIconsHidden, Mode=OneWay}" &&
-            (string?)element.Attribute("Command") == "{Binding ToggleDesktopIconsCommand}");
+            (string?)element.Attribute("IsChecked") == "{Binding Settings.AreDesktopIconsHidden, Mode=OneWay}" &&
+            (string?)element.Attribute("Command") == "{Binding Settings.ToggleDesktopIconsCommand}");
         Assert.Contains(toggles, element =>
-            (string?)element.Attribute("IsChecked") == "{Binding IsDesktopDoubleClickEnabled, Mode=OneWay}" &&
-            (string?)element.Attribute("Command") == "{Binding ToggleDesktopDoubleClickCommand}");
+            (string?)element.Attribute("IsChecked") == "{Binding Settings.IsDesktopDoubleClickEnabled, Mode=OneWay}" &&
+            (string?)element.Attribute("Command") == "{Binding Settings.ToggleDesktopDoubleClickCommand}");
     }
 
-    private static string GetMainWindowXamlPath() =>
+    private static string GetSettingsPageXamlPath() =>
         Path.GetFullPath(
             Path.Combine(
                 AppContext.BaseDirectory,
@@ -42,5 +43,22 @@ public sealed class SettingsToggleTemplateTests
                 "..",
                 "src",
                 "WitchDrawer.App",
-                "MainWindow.xaml"));
+                "Views",
+                "SettingsPageView.xaml"));
+
+    private static string GetSettingsCardStylesXamlPath() =>
+        Path.GetFullPath(
+            Path.Combine(
+                AppContext.BaseDirectory,
+                "..",
+                "..",
+                "..",
+                "..",
+                "..",
+                "src",
+                "WitchDrawer.App",
+                "Views",
+                "Styles",
+                "MainWindow",
+                "SettingsCardStyles.xaml"));
 }

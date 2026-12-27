@@ -1,13 +1,13 @@
+using WitchDrawer.Core.Abstractions;
 using System.Collections.Concurrent;
 using WitchDrawer.App.ViewModels;
 using WitchDrawer.Core.Logging;
 using WitchDrawer.Core.Models;
-using WitchDrawer.Core.Services;
 
 namespace WitchDrawer.App.Infrastructure;
 
 public sealed class BoxVisualStyleStore(
-    DrawerService drawerService,
+    ISettingsStore settings,
     IAppLogger logger)
 {
     private const string SettingKeyPrefix = "BoxVisualStyle:";
@@ -15,7 +15,8 @@ public sealed class BoxVisualStyleStore(
 
     public async Task<BoxVisualStyle> LoadAsync(
         Box box,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        StartupSettingsSnapshot? startupSnapshot = null)
     {
         if (box.Type is not BoxType.Normal and not BoxType.Pixel)
         {
@@ -32,9 +33,11 @@ public sealed class BoxVisualStyleStore(
         string? savedValue;
         try
         {
-            savedValue = await drawerService.GetSettingAsync(
-                GetSettingKey(box.Id),
-                cancellationToken);
+            savedValue = startupSnapshot is not null
+                ? startupSnapshot.Get(GetSettingKey(box.Id))
+                : await Task.Run(() => settings.GetSettingAsync(
+                    GetSettingKey(box.Id),
+                    cancellationToken), cancellationToken);
         }
         catch (Exception exception)
         {
@@ -79,7 +82,7 @@ public sealed class BoxVisualStyleStore(
 
         try
         {
-            await drawerService.SetSettingAsync(
+            await settings.SetSettingAsync(
                 GetSettingKey(boxId),
                 style.ToString(),
                 cancellationToken);

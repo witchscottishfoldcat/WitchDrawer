@@ -1,0 +1,416 @@
+<UserControl x:Class="WitchDrawer.App.Views.DesktopTodoPanel"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:loc="clr-namespace:WitchDrawer.App.Localization"
+        xmlns:controls="clr-namespace:WitchDrawer.App.Controls"
+        xmlns:infrastructure="clr-namespace:WitchDrawer.App.Infrastructure"
+        Focusable="False" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <infrastructure:DesktopBoxResources />
+            </ResourceDictionary.MergedDictionaries>
+            <BooleanToVisibilityConverter x:Key="BooleanToVisibilityConverter" />
+            <infrastructure:ZeroToVisibilityConverter x:Key="ZeroToVisibilityConverter" />
+        </ResourceDictionary>
+    </UserControl.Resources>
+    <Grid x:Name="TodoPanel"
+          Opacity="{Binding AutoHideContentOpacity}"
+          Width="{Binding TodoPanelWidth}"
+          Height="{Binding TodoPanelHeight}"
+          MinWidth="220"
+          MinHeight="190"
+          MaxWidth="960"
+          MaxHeight="720"
+          Margin="8,4,8,10"
+          HorizontalAlignment="Left"
+          VerticalAlignment="Top">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <DockPanel Grid.Row="0" Margin="1,0,2,7">
+            <controls:TodoSortButton DockPanel.Dock="Right" Content="&#xE8CB;" FontFamily="Segoe Fluent Icons"
+                                     Width="27" Height="26" Padding="0" FontSize="13"
+                                     Style="{StaticResource TodoArchiveButtonStyle}"
+                                     ToolTip="{loc:Text ChooseSortOrder}" AutomationProperties.Name="{loc:Text SortOrder}" />
+            <Border CornerRadius="8" HorizontalAlignment="Left" Background="{DynamicResource AccentSoftBrush}" Padding="9,4">
+                <TextBlock Text="{loc:Text Remaining, Value={Binding TodoRemainingCount}}" TextTrimming="CharacterEllipsis"
+                           Foreground="{DynamicResource AccentBrush}" FontSize="12" FontWeight="SemiBold" />
+            </Border>
+        </DockPanel>
+
+        <Border Grid.Row="1"
+                Background="{DynamicResource GlassInnerBrush}"
+                BorderBrush="{DynamicResource GlassStrokeBrush}"
+                BorderThickness="1"
+                CornerRadius="10"
+                Padding="4"
+                Margin="0,0,0,5">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Grid x:Name="Composer" Background="Transparent" Height="29" Cursor="IBeam"
+                      Focusable="True" KeyboardNavigation.IsTabStop="True"
+                      AutomationProperties.Name="{loc:Text NewTaskText}"
+                      ToolTip="{loc:Text EnterATaskAndPressEnterToAdd}"
+                      PreviewMouseLeftButtonDown="OnComposerMouseDown"
+                      GotKeyboardFocus="OnComposerFocused">
+                    <Grid.Resources>
+                        <DataTemplate x:Key="ComposerTemplate">
+                            <TextBox Text="{Binding NewTodoTitle, UpdateSourceTrigger=PropertyChanged}"
+                                     KeyDown="OnTodoTitleKeyDown"
+                                     MaxLength="200"
+                                     Height="29"
+                                     Margin="8,0" Padding="0"
+                                     VerticalContentAlignment="Center"
+                                     Foreground="{DynamicResource TextPrimaryBrush}"
+                                     Background="Transparent"
+                                     BorderThickness="0"
+                                     FontSize="13"
+                                     AutomationProperties.Name="{loc:Text NewTaskText}"
+                                     ToolTip="{loc:Text EnterATaskAndPressEnterToAdd}" />
+                        </DataTemplate>
+                    </Grid.Resources>
+                </Grid>
+                <TextBlock Margin="9,0,0,0"
+                           Text="{loc:Text AddATask}"
+                           Foreground="{DynamicResource TextMutedBrush}"
+                           FontSize="12"
+                           VerticalAlignment="Center"
+                           IsHitTestVisible="False">
+                    <TextBlock.Style>
+                        <Style TargetType="{x:Type TextBlock}">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding NewTodoTitle}" Value="">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+                <Button Grid.Column="1"
+                        Content="&#xE710;" FontFamily="Segoe Fluent Icons"
+                        Command="{Binding AddTodoCommand}"
+                        Width="29"
+                        Height="29"
+                        Padding="0"
+                        FontSize="13"
+                        FontWeight="SemiBold"
+                        Style="{DynamicResource PrimaryButtonStyle}"
+                        AutomationProperties.Name="{loc:Text AddTask}"
+                        ToolTip="{loc:Text AddTask}" />
+            </Grid>
+        </Border>
+
+        <Grid Grid.Row="2">
+            <StackPanel HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Visibility="{Binding Items.Count, ElementName=TodoList, Converter={StaticResource ZeroToVisibilityConverter}}">
+                <TextBlock Text="&#xE9D5;" FontFamily="Segoe Fluent Icons"
+                           HorizontalAlignment="Center"
+                           Foreground="{DynamicResource AccentBrush}"
+                           FontSize="24"
+                           FontWeight="SemiBold" />
+                <TextBlock
+                           Margin="0,5,0,0"
+                           Foreground="{DynamicResource TextMutedBrush}"
+                           FontSize="12">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Text" Value="{loc:Text NoTasksYet}" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding HasTodos}" Value="True">
+                                    <Setter Property="Text" Value="{loc:Text AllTasksCompleted}" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+            </StackPanel>
+
+            <ListBox x:Name="TodoList"
+                     Visibility="{Binding HasItems, RelativeSource={RelativeSource Self}, Converter={StaticResource BooleanToVisibilityConverter}}"
+                     ScrollViewer.CanContentScroll="True"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                     ScrollViewer.VerticalScrollBarVisibility="Auto"
+                     VirtualizingPanel.IsVirtualizing="True"
+                     VirtualizingPanel.VirtualizationMode="Recycling"
+                     VirtualizingPanel.ScrollUnit="Pixel">
+                <ListBox.Style>
+                    <Style TargetType="ListBox" BasedOn="{StaticResource {x:Type ListBox}}">
+                        <Setter Property="ItemsSource" Value="{Binding TodoItems}" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsChecked, ElementName=OnlyPendingToggle}" Value="True">
+                                <Setter Property="ItemsSource" Value="{Binding PendingTodos}" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </ListBox.Style>
+                <ListBox.Template>
+                    <ControlTemplate TargetType="{x:Type ListBox}">
+                        <Grid ClipToBounds="True">
+                            <ScrollViewer x:Name="PART_TodoScrollViewer"
+                                          Focusable="False"
+                                          CanContentScroll="True"
+                                          IsDeferredScrollingEnabled="False"
+                                          PanningMode="VerticalOnly"
+                                          ScrollChanged="OnTodoScrollChanged">
+                                <ScrollViewer.Template>
+                                    <ControlTemplate TargetType="{x:Type ScrollViewer}">
+                                        <ScrollContentPresenter x:Name="PART_ScrollContentPresenter"
+                                                                Margin="0"
+                                                                CanContentScroll="{TemplateBinding CanContentScroll}"
+                                                                Content="{TemplateBinding Content}"
+                                                                ContentTemplate="{TemplateBinding ContentTemplate}" />
+                                    </ControlTemplate>
+                                </ScrollViewer.Template>
+                                <ItemsPresenter />
+                            </ScrollViewer>
+                            <ScrollBar x:Name="TodoOverlayScrollBar"
+                                       Panel.ZIndex="10"
+                                       Orientation="Vertical"
+                                       HorizontalAlignment="Right"
+                                       Margin="0,0,3,0"
+                                       Minimum="0"
+                                       Maximum="{Binding ScrollableHeight, ElementName=PART_TodoScrollViewer, Mode=OneWay}"
+                                       ViewportSize="{Binding ViewportHeight, ElementName=PART_TodoScrollViewer, Mode=OneWay}"
+                                       Value="{Binding VerticalOffset, ElementName=PART_TodoScrollViewer, Mode=OneWay}"
+                                       SmallChange="24"
+                                       LargeChange="{Binding ViewportHeight, ElementName=PART_TodoScrollViewer, Mode=OneWay}"
+                                       Scroll="OnTodoOverlayScroll">
+                                <ScrollBar.Style>
+                                    <Style TargetType="{x:Type ScrollBar}"
+                                           BasedOn="{StaticResource TodoOverlayScrollBarStyle}">
+                                        <Setter Property="Opacity" Value="0" />
+                                        <Setter Property="IsHitTestVisible" Value="True" />
+                                        <Style.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter Property="Opacity" Value="1" />
+                                            </Trigger>
+                                            <DataTrigger Binding="{Binding ScrollableHeight, ElementName=PART_TodoScrollViewer}"
+                                                         Value="0">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ScrollBar.Style>
+                            </ScrollBar>
+                        </Grid>
+                    </ControlTemplate>
+                </ListBox.Template>
+                <ListBox.ItemContainerStyle>
+                    <Style TargetType="{x:Type ListBoxItem}">
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                        <Setter Property="Padding" Value="0" />
+                        <Setter Property="Margin" Value="0,0,0,1" />
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="{x:Type ListBoxItem}">
+                                    <Border x:Name="Root"
+                                            Margin="8,0,5,0"
+                                            Background="Transparent"
+                                            BorderBrush="Transparent"
+                                            BorderThickness="1"
+                                            CornerRadius="9"
+                                            Padding="0,3,0,3">
+                                        <ContentPresenter />
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="Root" Property="Background" Value="{DynamicResource HoverBrush}" />
+                                            <Setter TargetName="Root" Property="BorderBrush" Value="{DynamicResource BorderBrushSoft}" />
+                                        </Trigger>
+                                        <DataTrigger Binding="{Binding IsEditing}" Value="True">
+                                            <Setter TargetName="Root" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                                            <Setter TargetName="Root" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                                        </DataTrigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </ListBox.ItemContainerStyle>
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <controls:TodoReorderHandle Visibility="{Binding DataContext.IsManualOrder, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                            <Button Grid.Column="1" Command="{Binding DataContext.ToggleTodoCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                    CommandParameter="{Binding}"
+                                    Style="{StaticResource TodoCompletionButtonStyle}"
+                                    Margin="0,0,8,0"
+                                    VerticalAlignment="Center"
+                                    AutomationProperties.Name="{Binding Title}"
+                                    ToolTip="{loc:Text ToggleCompletion}" />
+                            <controls:TodoTitleEditor Grid.Column="2"
+                                                      SaveCommand="{Binding DataContext.SaveTodoCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                      DeleteCommand="{Binding DataContext.DeleteTodoCommand, RelativeSource={RelativeSource AncestorType=Window}}" />
+                        </Grid>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </Grid>
+        <Grid Grid.Row="3" Margin="2,4,4,0">
+            <Grid.Style>
+                <Style TargetType="Grid">
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding TodoCompletedCount}" Value="0">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Grid.Style>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <ToggleButton x:Name="OnlyPendingToggle" HorizontalAlignment="Left" Cursor="Hand"
+                          ToolTip="{loc:Text TodoCollapseCompleted}" AutomationProperties.Name="{loc:Text PendingTodosOnly}">
+                <ToggleButton.Template>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="Surface" Background="Transparent" CornerRadius="7" Padding="7,5">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock x:Name="Arrow" Text="&#xE70D;" FontFamily="Segoe Fluent Icons" FontSize="10"
+                                           Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                <TextBlock FontSize="12" Foreground="{DynamicResource TextMutedBrush}">
+                                    <Run Text="{loc:Text Completed2}" /><Run Text="{Binding TodoCompletedCount, Mode=OneWay}" />
+                                </TextBlock>
+                            </StackPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Arrow" Property="Text" Value="&#xE76C;" />
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Surface" Property="Background" Value="{DynamicResource HoverBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Surface" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </ToggleButton.Template>
+            </ToggleButton>
+            <Button Grid.Column="1" Command="{Binding ArchiveCompletedTodosCommand}" Content="{loc:Text ArchiveCompleted}"
+                    Style="{StaticResource TodoArchiveButtonStyle}" Width="Auto" Height="27" Padding="8,3"
+                    Foreground="{DynamicResource AccentBrush}" FontSize="12"
+                    ToolTip="{loc:Text MoveAllCompletedTasksToTheArchive}" />
+        </Grid>
+
+        <Grid Grid.Row="4"
+              Margin="5,2,18,0"
+              MinHeight="22"
+              ClipToBounds="True">
+            <Grid.Style>
+                <Style TargetType="Grid">
+                    <Style.Triggers>
+                        <MultiDataTrigger>
+                            <MultiDataTrigger.Conditions>
+                                <Condition Binding="{Binding StatusText}" Value="" />
+                                <Condition Binding="{Binding Undo.IsAvailable}" Value="False" />
+                            </MultiDataTrigger.Conditions>
+                            <Setter Property="Visibility" Value="Collapsed" />
+                        </MultiDataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Grid.Style>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="{Binding StatusText}"
+                       Margin="0,0,4,0"
+                       FontSize="10.5"
+                       Foreground="{DynamicResource TextMutedBrush}"
+                       TextWrapping="NoWrap"
+                       TextTrimming="CharacterEllipsis"
+                       ClipToBounds="True"
+                       VerticalAlignment="Center"
+                       ToolTip="{Binding StatusText}" />
+            <Button Grid.Column="1" Content="{loc:Text Undo}" Command="{Binding UndoDeleteCommand}"
+                    Visibility="{Binding Undo.IsAvailable, Converter={StaticResource BooleanToVisibilityConverter}}"
+                    Style="{StaticResource TodoArchiveButtonStyle}"
+                    Width="42"
+                    Margin="2,0,0,0"
+                    VerticalAlignment="Center"
+                    ToolTip="{loc:Text UndoWithin10SecondsOfDeletion}" />
+        </Grid>
+
+        <Thumb Grid.RowSpan="5"
+               Panel.ZIndex="20"
+               Tag="Right"
+               Width="3"
+               HorizontalAlignment="Right"
+               VerticalAlignment="Stretch"
+               Cursor="SizeWE"
+               DragStarted="OnTodoResizeStarted"
+               DragDelta="OnTodoResizeDelta"
+               DragCompleted="OnTodoResizeCompleted">
+            <Thumb.Template>
+                <ControlTemplate TargetType="{x:Type Thumb}">
+                    <Grid Background="Transparent" />
+                </ControlTemplate>
+            </Thumb.Template>
+        </Thumb>
+        <Thumb Grid.RowSpan="5"
+               Panel.ZIndex="20"
+               Tag="Bottom"
+               Height="6"
+               HorizontalAlignment="Stretch"
+               VerticalAlignment="Bottom"
+               Cursor="SizeNS"
+               DragStarted="OnTodoResizeStarted"
+               DragDelta="OnTodoResizeDelta"
+               DragCompleted="OnTodoResizeCompleted">
+            <Thumb.Template>
+                <ControlTemplate TargetType="{x:Type Thumb}">
+                    <Grid Background="Transparent" />
+                </ControlTemplate>
+            </Thumb.Template>
+        </Thumb>
+        <Thumb Grid.RowSpan="5"
+               Panel.ZIndex="21"
+               Tag="Corner"
+               Width="14"
+               Height="14"
+               HorizontalAlignment="Right"
+               VerticalAlignment="Bottom"
+               Cursor="SizeNWSE"
+               DragStarted="OnTodoResizeStarted"
+               DragDelta="OnTodoResizeDelta"
+               DragCompleted="OnTodoResizeCompleted">
+            <Thumb.Template>
+                <ControlTemplate TargetType="{x:Type Thumb}">
+                    <Grid Background="Transparent">
+                        <Path Data="M 1,10 L 10,1 M 6,10 L 10,6"
+                              Width="10"
+                              Height="10"
+                              Margin="0,0,1,1"
+                              HorizontalAlignment="Right"
+                              VerticalAlignment="Bottom"
+                              Stroke="{DynamicResource TextMutedBrush}"
+                              StrokeThickness="1.2"
+                              StrokeStartLineCap="Round"
+                              StrokeEndLineCap="Round"
+                              Opacity="0.58"
+                              Stretch="None"
+                              IsHitTestVisible="False" />
+                    </Grid>
+                </ControlTemplate>
+            </Thumb.Template>
+        </Thumb>
+    </Grid>
+</UserControl>

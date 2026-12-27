@@ -6,14 +6,9 @@
 ;   MyAppVersion   — passed via /DMyAppVersion=1.3.2 (matches Directory.Build.props)
 ;   PublishDir     — the dotnet publish output folder containing WitchDrawer.App.exe
 ;
-; NOTE: Only the main exe + pdbs ship in the installer; the app is a
-; self-contained single-file build, so no runtime needs to be installed.
-; The in-app updater overwrites files in this same directory, so the install
-; location MUST be writable by the updater. We install to a per-machine
-; {autopf} path; the updater runs as the current user and writes into the
-; existing dir (Windows allows user writes to already-created Program Files
-; subdirs created during install in many setups; if elevation is needed the
-; updater.bat handles it via xcopy with /y).
+; Package the complete publish directory. New installations are per-user so
+; drag/drop and updates both run with ordinary user permissions. The updater
+; elevates only its file replacement step for existing protected installations.
 
 #ifndef MyAppVersion
   #define MyAppVersion "1.3.11"
@@ -37,7 +32,7 @@ AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}/issues
 AppUpdatesURL={#MyAppURL}/releases/latest
-DefaultDirName={autopf}\{#MyAppName}
+DefaultDirName={localappdata}\Programs\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 OutputDir=..\publish
@@ -48,9 +43,12 @@ SolidCompression=yes
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-PrivilegesRequiredOverridesAllowed=dialog
+PrivilegesRequired=lowest
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName}
+; Earlier versions logged a recursive {app} deletion. A full replacement
+; install must overwrite that log so the unsafe action cannot survive upgrades.
+UninstallLogMode=overwrite
 ; Keep user data (SQLite db in LocalAppData) on uninstall — the app stores
 ; boxes/items there, so we never touch it from the installer.
 
@@ -69,7 +67,11 @@ Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
 Name: "{group}\卸载 {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
-Name: "{autostartup}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--silent"; Tasks: startup
+
+[Registry]
+; The settings switch uses the same entry. Cleanup below checks its owner so
+; uninstalling this copy cannot disable a different portable installation.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "WitchDrawer"; ValueData: """{app}\{#MyAppExeName}"" --silent"; Tasks: startup
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent
@@ -80,5 +82,65 @@ Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppName}}
 Filename: "{cmd}"; Parameters: "/c taskkill /IM ""{#MyAppExeName}"" /F 2>nul"; Flags: runhidden; RunOnceId: "KillApp"
 
 [UninstallDelete]
-; Remove installed files but leave user data (in LocalAppData) intact.
-Type: filesandordirs; Name: "{app}"
+; The installation log removes only installer-owned files. Custom data may
+; live below {app}, so remove the root only when it is completely empty.
+Type: dirifempty; Name: "{app}"
+
+[Code]
+procedure RemoveOwnedStartupRegistry;
+var
+  StartupCommand, ExecutablePrefix: String;
+begin
+  ExecutablePrefix := '"' + ExpandConstant('{app}\{#MyAppExeName}') + '"';
+  if RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run',
+    'WitchDrawer', StartupCommand) then
+  begin
+    if (CompareText(StartupCommand, ExecutablePrefix) = 0) or
+      (CompareText(Copy(StartupCommand, 1, Length(ExecutablePrefix) + 1),
+        ExecutablePrefix + ' ') = 0) then
+      RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'WitchDrawer');
+  end;
+end;
+
+procedure RemoveOwnedStartupShortcut(const Folder: String);
+var
+  ShortcutPath: String;
+  Shell, Shortcut: Variant;
+begin
+  ShortcutPath := Folder + '\{#MyAppName}.lnk';
+  if FileExists(ShortcutPath) then
+  begin
+    try
+      Shell := CreateOleObject('WScript.Shell');
+      Shortcut := Shell.CreateShortcut(ShortcutPath);
+      if CompareText(Shortcut.TargetPath, ExpandConstant('{app}\{#MyAppExeName}')) = 0 then
+      begin
+        Shortcut := Unassigned;
+        if not DeleteFile(ShortcutPath) then
+          Log('Could not remove legacy startup shortcut: ' + ShortcutPath);
+      end;
+    except
+      Log('Could not inspect legacy startup shortcut: ' + ShortcutPath);
+    end;
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+  begin
+    RemoveOwnedStartupShortcut(ExpandConstant('{userstartup}'));
+    RemoveOwnedStartupShortcut(ExpandConstant('{commonstartup}'));
+    if not WizardIsTaskSelected('startup') then RemoveOwnedStartupRegistry;
+  end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+  begin
+    RemoveOwnedStartupRegistry;
+    RemoveOwnedStartupShortcut(ExpandConstant('{userstartup}'));
+    RemoveOwnedStartupShortcut(ExpandConstant('{commonstartup}'));
+  end;
+end;

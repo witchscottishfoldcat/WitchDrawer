@@ -6,11 +6,11 @@ namespace WitchDrawer.App.Tests;
 public sealed class ThemeOpacityControlTemplateTests
 {
     [Theory]
-    [InlineData("BoxBorderTransparency", "盒子边线透明度")]
-    [InlineData("IconFrameTransparency", "图标背景框透明度")]
+    [InlineData("BoxBorderTransparency", "{loc:Text BoxBorderTransparency}")]
+    [InlineData("IconFrameTransparency", "{loc:Text IconBackgroundTransparency}")]
     public void AppearanceControls_HaveIndependentBindingsAndAllowFullTransparency(string prefix, string label)
     {
-        var document = XDocument.Load(GetMainWindowXamlPath());
+        var document = XDocument.Load(GetSettingsPageXamlPath());
         var slider = Assert.Single(document.Descendants(PresentationNamespace + "Slider"),
             element => ((string?)element.Attribute("Value"))?.Contains(prefix + "Percent") == true);
         Assert.Equal("0", (string?)slider.Attribute("Minimum"));
@@ -32,7 +32,7 @@ public sealed class ThemeOpacityControlTemplateTests
     [Fact]
     public void TransparencySlider_ClickMovesDirectlyToPointer()
     {
-        var document = XDocument.Load(GetMainWindowXamlPath());
+        var document = XDocument.Load(GetSettingsPageXamlPath());
         var slider = Assert.Single(
             document.Descendants(PresentationNamespace + "Slider"),
             element => ((string?)element.Attribute("Value"))?.Contains("ThemeTransparencyPercent") == true);
@@ -43,7 +43,7 @@ public sealed class ThemeOpacityControlTemplateTests
     [Fact]
     public void TransparencyPercent_IsDirectlyEditable()
     {
-        var document = XDocument.Load(GetMainWindowXamlPath());
+        var document = XDocument.Load(GetSettingsPageXamlPath());
         var input = Assert.Single(
             document.Descendants(PresentationNamespace + "TextBox"),
             element => (string?)element.Attribute(XamlNamespace + "Name") == "ThemeTransparencyInput");
@@ -56,23 +56,23 @@ public sealed class ThemeOpacityControlTemplateTests
     [Fact]
     public void EditorOpacityFollow_IsExposedBesideTheTransparencySlider()
     {
-        var document = XDocument.Load(GetMainWindowXamlPath());
+        var document = XDocument.Load(GetSettingsPageXamlPath());
         var toggle = Assert.Single(
             document.Descendants(PresentationNamespace + "ToggleButton"),
             element => (string?)element.Attribute(XamlNamespace + "Name") == "EditorOpacityFollowToggle");
 
         Assert.Equal(
-            "{Binding EditorFollowsBoxOpacity, Mode=OneWay}",
+            "{Binding Settings.EditorFollowsBoxOpacity, Mode=OneWay}",
             (string?)toggle.Attribute("IsChecked"));
         Assert.Equal(
-            "{Binding ToggleEditorOpacityFollowCommand}",
+            "{Binding Settings.ToggleEditorOpacityFollowCommand}",
             (string?)toggle.Attribute("Command"));
         Assert.Equal(
-            "编辑页跟随透明度",
+            "{loc:Text EditorFollowsTransparency}",
             (string?)toggle.Attribute("AutomationProperties.Name"));
     }
 
-    private static string GetMainWindowXamlPath() =>
+    private static string GetSettingsPageXamlPath() =>
         Path.GetFullPath(
             Path.Combine(
                 AppContext.BaseDirectory,
@@ -83,5 +83,6 @@ public sealed class ThemeOpacityControlTemplateTests
                 "..",
                 "src",
                 "WitchDrawer.App",
-                "MainWindow.xaml"));
+                "Views",
+                "SettingsPageView.xaml"));
 }

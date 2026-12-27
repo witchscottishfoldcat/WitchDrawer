@@ -11,15 +11,8 @@ public enum GlobalMouseButton
 
 /// <summary>
 /// Reports system-wide mouse button presses via WH_MOUSE_LL without polling.
-/// The callback runs on the installing thread's message loop, so construct this
-/// on the UI thread.
-///
-/// Desktop boxes carry WS_EX_NOACTIVATE: clicking one never activates the window
-/// or the app, so neither Window.Deactivated nor Application.Deactivated fires
-/// when the user then clicks the desktop. A low-level mouse hook is the only
-/// reliable "click landed outside this box" signal left. Cost per button press
-/// is a single hit-test plus one comparison per box; there is no polling and no
-/// extra thread, so background CPU stays at zero while the mouse is idle.
+/// Install and dispose on a dedicated message loop. Even ignored mouse moves
+/// depend on that loop, so subscribers should only enqueue button notifications.
 /// </summary>
 public sealed class GlobalMouseButtonMonitor : IDisposable
 {

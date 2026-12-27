@@ -1,3 +1,4 @@
+using WitchDrawer.Core.Localization;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
@@ -13,6 +14,11 @@ internal enum DrawerItemContextAction
     Open,
     RunAsAdministrator,
     Reveal,
+    RevealShortcutLocation,
+    Copy,
+    CopyPath,
+    Paste,
+    Rename,
     RemoveFromBox
 }
 
@@ -30,7 +36,12 @@ public partial class DrawerItemContextMenuWindow : Window
         bool isMappingBox,
         bool isPixelStyle,
         int screenX,
-        int screenY)
+        int screenY,
+        bool pathExists,
+        bool canPaste = false,
+        bool hasItem = true,
+        bool isShortcut = false,
+        bool isBusy = false)
     {
         _screenX = screenX;
         _screenY = screenY;
@@ -42,12 +53,26 @@ public partial class DrawerItemContextMenuWindow : Window
             ? new FontFamily("Consolas, Microsoft YaHei UI")
             : new FontFamily("Segoe UI, Microsoft YaHei UI");
 
+        OpenButton.Visibility = pathExists ? Visibility.Visible : Visibility.Collapsed;
+        RevealButton.Visibility = pathExists ? Visibility.Visible : Visibility.Collapsed;
         RunAsAdministratorButton.Visibility =
-            showRunAsAdministrator ? Visibility.Visible : Visibility.Collapsed;
-        RemoveButton.Content = isMappingBox ? "移除引用" : "移出收纳盒";
+            pathExists && showRunAsAdministrator ? Visibility.Visible : Visibility.Collapsed;
+        CopyButton.Visibility = pathExists && hasItem ? Visibility.Visible : Visibility.Collapsed;
+        CopyPathButton.Visibility = hasItem ? Visibility.Visible : Visibility.Collapsed;
+        RenameButton.Visibility = hasItem && (pathExists || isMappingBox) ? Visibility.Visible : Visibility.Collapsed;
+        RenameButton.Content = isMappingBox ? Strings.Get("RenameReference") : Strings.Get("Rename");
+        PasteButton.IsEnabled = canPaste && !isBusy;
+        RenameButton.IsEnabled = !isBusy;
+        RemoveButton.IsEnabled = !isBusy;
+        ShortcutLocationButton.Visibility = pathExists && isShortcut ? Visibility.Visible : Visibility.Collapsed;
+        RevealButton.Content = isShortcut ? Strings.Get("OpenTargetLocation") : Strings.Get("OpenFileLocation");
+        System.Windows.Automation.AutomationProperties.SetName(RevealButton, RevealButton.Content.ToString());
+        System.Windows.Automation.AutomationProperties.SetName(RenameButton, RenameButton.Content.ToString());
+        RemoveButton.Visibility = hasItem ? Visibility.Visible : Visibility.Collapsed;
+        RemoveButton.Content = isMappingBox ? Strings.Get("RemoveReference") : pathExists ? Strings.Get("MoveOutAndRestoreFile") : Strings.Get("RemoveMissingEntry");
         System.Windows.Automation.AutomationProperties.SetName(
             RemoveButton,
-            isMappingBox ? "移除引用" : "移出收纳盒");
+            RemoveButton.Content.ToString());
 
         Loaded += OnLoaded;
         SourceInitialized += OnSourceInitialized;
@@ -172,6 +197,12 @@ public partial class DrawerItemContextMenuWindow : Window
 
     private void OnRevealClick(object sender, RoutedEventArgs e) =>
         SelectAndClose(DrawerItemContextAction.Reveal);
+
+    private void OnShortcutLocationClick(object sender, RoutedEventArgs e) => SelectAndClose(DrawerItemContextAction.RevealShortcutLocation);
+    private void OnCopyClick(object sender, RoutedEventArgs e) => SelectAndClose(DrawerItemContextAction.Copy);
+    private void OnCopyPathClick(object sender, RoutedEventArgs e) => SelectAndClose(DrawerItemContextAction.CopyPath);
+    private void OnPasteClick(object sender, RoutedEventArgs e) => SelectAndClose(DrawerItemContextAction.Paste);
+    private void OnRenameClick(object sender, RoutedEventArgs e) => SelectAndClose(DrawerItemContextAction.Rename);
 
     private void OnRemoveClick(object sender, RoutedEventArgs e) =>
         SelectAndClose(DrawerItemContextAction.RemoveFromBox);

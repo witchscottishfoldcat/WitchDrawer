@@ -16,6 +16,7 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
+    <Compile Include="../TestLanguage.cs" Link="TestLanguage.cs" />
   </ItemGroup>
 
   <ItemGroup>

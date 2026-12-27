@@ -1,3 +1,4 @@
+using WitchDrawer.Core.Localization;
 namespace WitchDrawer.Core.Services;
 
 public sealed record ItemDeleteResult(
@@ -8,6 +9,12 @@ public sealed record ItemDeleteResult(
     bool RestoredToOriginal,
     bool RestoredToDesktop)
 {
+    public bool RemovedMissingRecord => WasStoredItem && RestoredPath is null;
+
+    public static ItemDeleteResult MissingRecordRemoved(Guid itemId, string displayName)
+        => new(itemId, displayName, WasStoredItem: true, RestoredPath: null,
+            RestoredToOriginal: false, RestoredToDesktop: false);
+
     public static ItemDeleteResult ReferenceRemoved(Guid itemId, string displayName)
     {
         return new ItemDeleteResult(
@@ -25,15 +32,20 @@ public sealed record ItemDeleteResult(
         {
             if (!WasStoredItem)
             {
-                return $"已移除引用 {DisplayName}";
+                return Strings.Format("RemovedReference", DisplayName);
+            }
+
+            if (RemovedMissingRecord)
+            {
+                return Strings.Format("TheFileNoLongerExistsRemovedItsBoxEntry", DisplayName);
             }
 
             if (RestoredToDesktop)
             {
-                return $"已还原 {DisplayName} 到桌面（原位置不可用）";
+                return Strings.Format("RestoredToTheDesktopOriginalLocationUnavailable", DisplayName);
             }
 
-            return $"已还原 {DisplayName} 到原位置";
+            return Strings.Format("RestoredToItsOriginalLocation", DisplayName);
         }
     }
 }

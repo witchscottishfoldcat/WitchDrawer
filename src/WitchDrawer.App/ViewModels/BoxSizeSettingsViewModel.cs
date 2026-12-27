@@ -1,3 +1,5 @@
+using WitchDrawer.App.Localization;
+using WitchDrawer.Core.Localization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
@@ -5,17 +7,19 @@ using WitchDrawer.App.Messages;
 using WitchDrawer.Core.Logging;
 using WitchDrawer.Core.Models;
 using WitchDrawer.Core.Services;
+using WitchDrawer.Core.Abstractions;
 
 namespace WitchDrawer.App.ViewModels;
 
 /// <summary>
-/// 「收纳盒配置」面板中盒子尺寸控制行的 ViewModel：跟随主窗口当前选中的普通收纳盒，
+/// 「收纳盒配置」面板中盒子尺寸控制行的 ViewModel：跟随主窗口当前选中的网格收纳盒，
 /// 在自适应与固定 m×n 格之间切换。固定尺寸的下限是内容实际撑开的格子范围，
 /// 由桌面盒窗口通过 <see cref="BoxGridExtentChangedMessage"/> 实时上报。
 /// </summary>
-public sealed partial class BoxSizeSettingsViewModel : ObservableObject
+public sealed partial class BoxSizeSettingsViewModel : LocalizedObservableObject
 {
-    private readonly DrawerService _drawerService;
+    private readonly ISettingsStore _settings;
+    private Task _pendingLoads = Task.CompletedTask;
     private readonly IAppLogger _logger;
     private readonly Dictionary<Guid, (int Columns, int Rows)> _extents = [];
     private BoxViewModel? _selectedBox;
@@ -29,15 +33,17 @@ public sealed partial class BoxSizeSettingsViewModel : ObservableObject
     private int _stateVersion;
     private int _appliedStateVersion = -1;
 
-    public BoxSizeSettingsViewModel(DrawerService drawerService, IAppLogger logger)
+    public BoxSizeSettingsViewModel(ISettingsStore settings, IAppLogger logger)
     {
-        _drawerService = drawerService;
+        _settings = settings;
         _logger = logger;
 
         WeakReferenceMessenger.Default.Register<BoxSizeSettingsViewModel, BoxGridExtentChangedMessage>(
             this,
             static (recipient, message) =>
                 recipient.ApplyGridExtent(message.BoxId, message.Columns, message.Rows));
+        WeakReferenceMessenger.Default.Register<BoxSizeSettingsViewModel, BoxSizeModeChangedMessage>(
+            this, static (recipient, message) => recipient.OnSizeModeSaved(message));
     }
 
     public BoxViewModel? SelectedBox => _selectedBox;
@@ -45,7 +51,7 @@ public sealed partial class BoxSizeSettingsViewModel : ObservableObject
     public bool HasSelection => _selectedBox is not null;
 
     /// <summary>
-    /// 跟随主窗口当前选中的收纳盒；不支持固定尺寸的盒型（映射/待办/抽屉）
+    /// 跟随主窗口当前选中的收纳盒；不支持固定尺寸的盒型（待办/抽屉）
     /// 或未选中时置空，设置行随之隐藏。
     /// </summary>
     public void SetTargetBox(BoxViewModel? box)
@@ -69,8 +75,10 @@ public sealed partial class BoxSizeSettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(ExtentHint));
         OnPropertyChanged(nameof(ModeSummary));
         NotifyBoundsChanged();
-        _ = LoadStateAsync(target, version);
+        _pendingLoads = Task.WhenAll(_pendingLoads, LoadStateAsync(target, version));
     }
+
+    internal Task WaitForPendingLoadsAsync() => _pendingLoads;
 
     public bool IsFixedMode
     {
@@ -119,7 +127,7 @@ public sealed partial class BoxSizeSettingsViewModel : ObservableObject
         get
         {
             var (columns, rows) = SelectedExtent;
-            return $"当前内容占用 {columns} × {rows}，固定尺寸不能小于该范围";
+            return Strings.Format("ContentsOccupyCellsTheFixedSizeCannotBeSmaller", columns, rows);
         }
     }
 
@@ -127,8 +135,8 @@ public sealed partial class BoxSizeSettingsViewModel : ObservableObject
         !HasSelection
             ? string.Empty
             : IsFixedMode
-                ? $"固定 {FixedColumns} × {FixedRows} 格，达到容量后停止导入"
-                : "窗口随内容自动撑开";
+                ? Strings.Format("FixedAtCellsImportsStopWhenFull", FixedColumns, FixedRows)
+                : Strings.Get("WindowExpandsToFitItsContents");
 
     public bool CanDecreaseColumns =>
         IsFixedMode && FixedColumns > Math.Max(SelectedExtent.Columns, BoxSizeModeState.MinCells);
@@ -194,14 +202,10 @@ public sealed partial class BoxSizeSettingsViewModel : ObservableObject
             return;
         }
 
-        IsFixedMode = state.IsFixed;
-        FixedColumns = state.Columns;
-        FixedRows = state.Rows;
-
-        OnPropertyChanged(nameof(ModeSummary));
+        DisplayState(state);
         try
         {
-            await _drawerService.SetSettingAsync(
+            await _settings.SetSettingAsync(
                 BoxViewModel.GetSizeModeSettingKey(box.Id),
                 state.Serialize());
         }
@@ -225,7 +229,7 @@ public sealed partial class BoxSizeSettingsViewModel : ObservableObject
         string? saved;
         try
         {
-            saved = await _drawerService.GetSettingAsync(BoxViewModel.GetSizeModeSettingKey(box.Id));
+            saved = await _settings.GetSettingAsync(BoxViewModel.GetSizeModeSettingKey(box.Id));
         }
         catch (Exception exception)
         {
@@ -239,12 +243,27 @@ public sealed partial class BoxSizeSettingsViewModel : ObservableObject
             return;
         }
 
-        var state = BoxSizeModeState.Parse(saved);
+        DisplayState(BoxSizeModeState.Parse(saved));
+    }
 
+    private void OnSizeModeSaved(BoxSizeModeChangedMessage message)
+    {
+        if (_selectedBox?.Id != message.BoxId)
+        {
+            return;
+        }
+
+        // 桌面拖动保存后，不能再让选中时尚未返回的旧读取覆盖新尺寸。
+        ++_stateVersion;
+        DisplayState(new BoxSizeModeState(message.IsFixed, message.Columns, message.Rows));
+    }
+
+    private void DisplayState(BoxSizeModeState state)
+    {
         IsFixedMode = state.IsFixed;
         FixedColumns = state.Columns;
         FixedRows = state.Rows;
-        _appliedStateVersion = version;
+        _appliedStateVersion = _stateVersion;
 
         OnPropertyChanged(nameof(ModeSummary));
         OnPropertyChanged(nameof(ExtentHint));

@@ -10,15 +10,22 @@ public sealed class TaskbarIcon : IDisposable
     private readonly nint _iconHandle;
     private readonly bool _ownsIconHandle;
     private readonly NativeWindow? _messageWindow;
+    private readonly Func<uint, bool> _notifyShell;
 
-    private bool _added;
+    private bool _shown;
 
     public event EventHandler? LeftClick;
     public event EventHandler? RightClick;
     public event EventHandler<MenuCommandEventArgs>? MenuCommand;
 
     public TaskbarIcon(nint ownerWindowHandle, string iconPath, string tooltip)
+        : this(ownerWindowHandle, iconPath, tooltip, notifyShell: null)
     {
+    }
+
+    internal TaskbarIcon(nint ownerWindowHandle, string iconPath, string tooltip, Func<uint, bool>? notifyShell)
+    {
+        _notifyShell = notifyShell ?? NotifyShell;
         _windowHandle = ownerWindowHandle;
         _tooltip = tooltip;
         _callbackMessageId = NativeMethods.RegisterWindowMessageW("WitchDrawer.TaskbarIcon.Callback");
@@ -45,28 +52,48 @@ public sealed class TaskbarIcon : IDisposable
         _messageWindow = new NativeWindow(_callbackMessageId, this);
     }
 
+    internal nint MessageWindowHandle => _messageWindow?.Handle ?? nint.Zero;
+
     public void Show()
     {
-        if (_added)
+        if (_shown)
         {
             return;
         }
 
-        var data = CreateNotifyData();
-        NativeMethods.Shell_NotifyIconW(NativeMethods.NIM_ADD, ref data);
-        _added = true;
+        // If the taskbar is not ready yet the call fails; Explorer then broadcasts
+        // TaskbarCreated once it is, and the icon is added again.
+        _shown = true;
+        _notifyShell(NativeMethods.NIM_ADD);
     }
 
     public void Hide()
     {
-        if (!_added)
+        if (!_shown)
         {
             return;
         }
 
+        _shown = false;
+        _notifyShell(NativeMethods.NIM_DELETE);
+    }
+
+    private void OnTaskbarCreated()
+    {
+        if (!_shown)
+        {
+            return;
+        }
+
+        // The message is also sent on some display changes, while the old icon still exists.
+        _notifyShell(NativeMethods.NIM_DELETE);
+        _notifyShell(NativeMethods.NIM_ADD);
+    }
+
+    private bool NotifyShell(uint message)
+    {
         var data = CreateNotifyData();
-        NativeMethods.Shell_NotifyIconW(NativeMethods.NIM_DELETE, ref data);
-        _added = false;
+        return NativeMethods.Shell_NotifyIconW(message, ref data);
     }
 
     public void ShowContextMenu(nint menuHandle, int x, int y)
@@ -129,6 +156,8 @@ public sealed class TaskbarIcon : IDisposable
 
     private sealed class NativeWindow : IDisposable
     {
+        private static readonly uint TaskbarCreatedMessage = NativeMethods.RegisterWindowMessageW("TaskbarCreated");
+
         private readonly uint _callbackMessageId;
         private readonly TaskbarIcon _owner;
         private readonly nint _hwnd;
@@ -168,6 +197,11 @@ public sealed class TaskbarIcon : IDisposable
                 var commandId = (int)(wParam.ToInt64() & 0xFFFF);
                 _owner.OnMenuCommand(commandId);
                 return nint.Zero;
+            }
+
+            if (msg == TaskbarCreatedMessage)
+            {
+                _owner.OnTaskbarCreated();
             }
 
             return NativeMethods.DefWindowProcW(hwnd, msg, wParam, lParam);

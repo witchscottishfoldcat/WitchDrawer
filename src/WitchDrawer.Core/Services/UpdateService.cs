@@ -1,8 +1,10 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Net.Http.Json;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using WitchDrawer.Core.Abstractions;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using WitchDrawer.Core.Logging;
@@ -14,6 +16,8 @@ public sealed class UpdateService
     private const string GitHubOwner = "witchscottishfoldcat";
     private const string GitHubRepo = "WitchDrawer";
     private const string GitHubRepoApiUrl = $"https://api.github.com/repos/{GitHubOwner}/{GitHubRepo}/releases/latest";
+    private const string GitHubReleaseListApiUrl = $"https://api.github.com/repos/{GitHubOwner}/{GitHubRepo}/releases?per_page=30";
+    private static readonly TimeSpan ReleaseListTimeout = TimeSpan.FromSeconds(10);
     private const string GitHubReleasePageUrl = $"https://github.com/{GitHubOwner}/{GitHubRepo}/releases/latest";
     private const string VersionTagPrefix = "v";
     private const string UpdateRootFolderName = "WitchDrawerUpdate";
@@ -21,7 +25,7 @@ public sealed class UpdateService
     internal const string StartupSuccessMarkerEnvironmentVariable =
         "WITCHDRAWER_STARTUP_SUCCESS_MARKER";
 
-    private static readonly HttpClient HttpClient = new(new HttpClientHandler())
+    private static readonly HttpClient DefaultHttpClient = new(new HttpClientHandler())
     {
         DefaultRequestHeaders =
         {
@@ -33,9 +37,24 @@ public sealed class UpdateService
 
     private readonly IAppLogger _logger;
 
-    public UpdateService(IAppLogger logger)
+    private readonly IUpdateInstaller? _installer;
+    private readonly HttpClient _httpClient;
+    private readonly TimeSpan _downloadIdleTimeout;
+    private readonly TimeSpan _downloadTimeout;
+
+    public UpdateService(IAppLogger logger, IUpdateInstaller? installer = null, HttpClient? httpClient = null)
+        : this(logger, installer, httpClient, TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(10))
+    {
+    }
+
+    internal UpdateService(IAppLogger logger, IUpdateInstaller? installer, HttpClient? httpClient,
+        TimeSpan downloadIdleTimeout, TimeSpan downloadTimeout)
     {
         _logger = logger;
+        _installer = installer;
+        _httpClient = httpClient ?? DefaultHttpClient;
+        _downloadIdleTimeout = downloadIdleTimeout;
+        _downloadTimeout = downloadTimeout;
     }
 
     public event Action<int>? DownloadProgressChanged;
@@ -50,66 +69,80 @@ public sealed class UpdateService
         }
     }
 
-    public async Task<UpdateCheckResult> CheckForUpdateAsync(Version currentVersion)
+    public async Task<UpdateCheckResult> CheckForUpdateAsync(Version currentVersion, CancellationToken cancellationToken = default)
     {
         try
         {
-            var response = await HttpClient.GetFromJsonAsync<GitHubReleaseResponse>(GitHubRepoApiUrl);
+            var response = await _httpClient.GetFromJsonAsync<GitHubReleaseResponse>(GitHubRepoApiUrl, cancellationToken).ConfigureAwait(false);
 
-            if (response is null || string.IsNullOrEmpty(response.TagName))
+            if (response is null || string.IsNullOrWhiteSpace(response.TagName))
             {
-                return new UpdateCheckResult();
+                throw new InvalidDataException("The update response does not contain a release version.");
             }
 
-            var tagText = response.TagName;
-            if (tagText.StartsWith(VersionTagPrefix, StringComparison.OrdinalIgnoreCase))
+            if (!TryParseTag(response.TagName, out var remoteVersion))
             {
-                tagText = tagText[VersionTagPrefix.Length..];
-            }
-
-            if (!Version.TryParse(tagText, out var remoteVersion))
-            {
-                _logger.Info($"Failed to parse remote version tag: {response.TagName}");
-                return new UpdateCheckResult();
+                throw new InvalidDataException($"The update release version is invalid: {response.TagName}");
             }
 
             var hasUpdate = IsNewerVersion(remoteVersion, currentVersion);
-            var (downloadUrl, expectedSha256) = await ResolveAssetAsync(response.Assets);
+            var (downloadUrl, expectedSha256) = await ResolveAssetAsync(response.Assets, cancellationToken).ConfigureAwait(false);
 
             if (string.IsNullOrWhiteSpace(downloadUrl))
             {
                 downloadUrl = string.IsNullOrEmpty(response.HtmlUrl) ? GitHubReleasePageUrl : response.HtmlUrl;
             }
 
+            var releaseNotes = hasUpdate
+                ? await GetReleaseNotesAsync(response, remoteVersion, currentVersion, cancellationToken).ConfigureAwait(false)
+                : string.Empty;
+
             return new UpdateCheckResult
             {
                 HasUpdate = hasUpdate,
                 LatestVersion = remoteVersion,
-                ReleaseNotes = TruncateReleaseNotes(response.Body, 500),
+                ReleaseNotes = releaseNotes,
                 DownloadUrl = downloadUrl,
                 ExpectedSha256 = expectedSha256
             };
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Exception exception)
         {
             _logger.Error(exception, "Failed to check for updates.");
-            return new UpdateCheckResult();
+            throw;
         }
     }
 
     public async Task<bool> DownloadAndApplyUpdateAsync(
         string downloadUrl,
         IProgress<int>? progress = null,
-        string? expectedSha256 = null)
+        string? expectedSha256 = null,
+        CancellationToken cancellationToken = default)
     {
         string? tempRoot = null;
-        string? updaterPath = null;
 
         try
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (_installer is null)
+            {
+                _logger.Info("Cannot apply an update without a platform installer.");
+                return false;
+            }
+
             if (!IsAllowedDownloadUrl(downloadUrl))
             {
                 _logger.Info($"Rejected update download URL: {downloadUrl}");
+                return false;
+            }
+
+            if (string.IsNullOrWhiteSpace(expectedSha256))
+            {
+                _logger.Info("Rejected an update without a published SHA-256.");
                 return false;
             }
 
@@ -119,24 +152,31 @@ public sealed class UpdateService
                 UpdateRootFolderName,
                 updateId);
             var payloadDir = Path.Combine(tempRoot, "payload");
-            Directory.CreateDirectory(payloadDir);
+            await Task.Run(() => Directory.CreateDirectory(payloadDir), cancellationToken).ConfigureAwait(false);
+            _logger.Info($"Downloading update into {tempRoot}.");
 
             var zipPath = Path.Combine(tempRoot, "update.zip");
-            using (var response = await HttpClient.GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead))
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            deadline.CancelAfter(_downloadTimeout);
+            using var idle = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
+            idle.CancelAfter(_downloadIdleTimeout);
+            using (var response = await _httpClient.GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead, idle.Token).ConfigureAwait(false))
             {
                 response.EnsureSuccessStatusCode();
 
                 var totalBytes = response.Content.Headers.ContentLength ?? 0;
-                await using var contentStream = await response.Content.ReadAsStreamAsync();
-                await using var fileStream = new FileStream(zipPath, FileMode.Create, FileAccess.Write);
+                await using var contentStream = await response.Content.ReadAsStreamAsync(idle.Token).ConfigureAwait(false);
+                await using var fileStream = new FileStream(zipPath, FileMode.CreateNew, FileAccess.Write,
+                    FileShare.None, 81920, FileOptions.Asynchronous | FileOptions.SequentialScan);
 
                 var buffer = new byte[81920];
                 long bytesRead = 0;
                 int read;
 
-                while ((read = await contentStream.ReadAsync(buffer)) > 0)
+                while ((read = await contentStream.ReadAsync(buffer.AsMemory(), idle.Token).ConfigureAwait(false)) > 0)
                 {
-                    await fileStream.WriteAsync(buffer.AsMemory(0, read));
+                    await fileStream.WriteAsync(buffer.AsMemory(0, read), idle.Token).ConfigureAwait(false);
+                    idle.CancelAfter(_downloadIdleTimeout);
                     bytesRead += read;
 
                     if (totalBytes > 0)
@@ -148,26 +188,22 @@ public sealed class UpdateService
                 }
             }
 
-            if (!string.IsNullOrWhiteSpace(expectedSha256))
+            idle.CancelAfter(Timeout.InfiniteTimeSpan);
+            cancellationToken.ThrowIfCancellationRequested();
+            var actualHash = await ComputeSha256HexAsync(zipPath, deadline.Token).ConfigureAwait(false);
+            if (!string.Equals(actualHash, expectedSha256, StringComparison.OrdinalIgnoreCase))
             {
-                var actualHash = await ComputeSha256HexAsync(zipPath);
-                if (!string.Equals(actualHash, expectedSha256, StringComparison.OrdinalIgnoreCase))
-                {
-                    _logger.Info($"Update hash mismatch. expected={expectedSha256} actual={actualHash}");
-                    TryDeleteDirectory(tempRoot);
-                    return false;
-                }
-            }
-            else
-            {
-                _logger.Info("Update asset has no published SHA-256; continuing with URL allowlist only.");
+                _logger.Info($"Update hash mismatch. expected={expectedSha256} actual={actualHash}");
+                TryDeleteDirectory(tempRoot);
+                return false;
             }
 
             await Task.Run(() =>
                 System.IO.Compression.ZipFile.ExtractToDirectory(
                     zipPath,
                     payloadDir,
-                    overwriteFiles: true));
+                    overwriteFiles: true), deadline.Token).ConfigureAwait(false);
+            deadline.Token.ThrowIfCancellationRequested();
 
             var appExecutablePath = Environment.ProcessPath;
             if (string.IsNullOrWhiteSpace(appExecutablePath))
@@ -197,47 +233,34 @@ public sealed class UpdateService
                 return false;
             }
 
-            // Keep the running batch outside the directory it removes. This avoids
-            // cmd.exe losing its current script/path while cleaning the update payload.
-            updaterPath = Path.Combine(Path.GetTempPath(), $"WitchDrawerUpdater-{updateId}.bat");
             var updateLogPath = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "WitchDrawer",
-                "Logs",
-                "updater.log");
+                "WitchDrawer", "Logs", "updater.log");
             Directory.CreateDirectory(Path.GetDirectoryName(updateLogPath)!);
-            await File.WriteAllTextAsync(updaterPath, BuildUpdaterScript(), Encoding.ASCII);
-
             using var currentProcess = Process.GetCurrentProcess();
-            var updaterProcess = Process.Start(CreateUpdaterStartInfo(
-                updaterPath,
-                tempRoot,
-                payloadDir,
-                appDirectory,
-                appExecutablePath,
-                executableName,
-                updateLogPath,
-                currentProcess.Id,
-                currentProcess.StartTime.ToUniversalTime().Ticks));
-            if (updaterProcess is null)
+            cancellationToken.ThrowIfCancellationRequested();
+            var started = await _installer.StartAsync(new UpdateInstallRequest(
+                updateId, tempRoot, payloadDir, appDirectory, appExecutablePath, executableName,
+                updateLogPath, currentProcess.Id, currentProcess.StartTime.ToUniversalTime().Ticks)).ConfigureAwait(false);
+            if (!started)
             {
                 _logger.Info("Failed to start the update helper process.");
                 TryDeleteDirectory(tempRoot);
-                TryDeleteFile(updaterPath);
                 return false;
             }
 
             return true;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            if (tempRoot is not null) TryDeleteDirectory(tempRoot);
+            throw;
         }
         catch (Exception exception)
         {
             if (!string.IsNullOrWhiteSpace(tempRoot))
             {
                 TryDeleteDirectory(tempRoot);
-            }
-            if (!string.IsNullOrWhiteSpace(updaterPath))
-            {
-                TryDeleteFile(updaterPath);
             }
 
             _logger.Error(exception, "Failed to download and apply update.");
@@ -298,120 +321,6 @@ public sealed class UpdateService
             Math.Max(version.Minor, 0),
             Math.Max(version.Build, 0),
             Math.Max(version.Revision, 0));
-    }
-
-    internal static string BuildUpdaterScript()
-    {
-        return """"
-@echo off
-setlocal
-set "WITCHDRAWER_ROLLBACK=%WITCHDRAWER_UPDATE_ROOT%\rollback"
-set "WITCHDRAWER_EXIT_WAIT_SECONDS=30"
-set "WITCHDRAWER_STARTUP_WAIT_SECONDS=60"
->>"%WITCHDRAWER_UPDATE_LOG%" echo [%date% %time%] Update started.
-
-rem Wait for this exact process instance to exit naturally before replacing files.
-if "%WITCHDRAWER_APP_PID%"=="0" goto process_exited
-for /l %%i in (1,1,%WITCHDRAWER_EXIT_WAIT_SECONDS%) do (
-    powershell.exe -NoProfile -Command "$process = Get-Process -Id %WITCHDRAWER_APP_PID% -ErrorAction SilentlyContinue; if ($null -eq $process -or $process.StartTime.ToUniversalTime().Ticks -ne %WITCHDRAWER_APP_START_TIME_UTC_TICKS%) { exit 0 }; exit 1" >nul 2>&1
-    if not errorlevel 1 goto process_exited
-    timeout /t 1 /nobreak >nul
-)
->>"%WITCHDRAWER_UPDATE_LOG%" echo [%date% %time%] Timed out waiting for the application process to exit.
-exit /b 1
-
-:process_exited
-rem robocopy exit codes 0-7 are successful; 8 and above are failures.
-robocopy "%WITCHDRAWER_APP_DIR%" "%WITCHDRAWER_ROLLBACK%" /E /COPY:DAT /DCOPY:DAT /R:1 /W:1 /NFL /NDL /NP >>"%WITCHDRAWER_UPDATE_LOG%" 2>&1
-if errorlevel 8 goto backup_failed
-
-rem Overlay only the release payload. Do not delete files that are not part of the release.
-robocopy "%WITCHDRAWER_PAYLOAD%" "%WITCHDRAWER_APP_DIR%" /E /IS /IT /COPY:DAT /DCOPY:DAT /R:1 /W:1 /NFL /NDL /NP >>"%WITCHDRAWER_UPDATE_LOG%" 2>&1
-if errorlevel 8 goto apply_failed
-
-del /q "%WITCHDRAWER_APP_DIR%\update.zip" "%WITCHDRAWER_APP_DIR%\updater.bat" >nul 2>&1
-del /q "%WITCHDRAWER_STARTUP_SUCCESS_MARKER%" >nul 2>&1
-
-powershell.exe -NoProfile -Command "$process = Start-Process -FilePath $env:WITCHDRAWER_APP_EXE -WorkingDirectory $env:WITCHDRAWER_APP_DIR -PassThru; $deadline = [DateTime]::UtcNow.AddSeconds([int]$env:WITCHDRAWER_STARTUP_WAIT_SECONDS); while ([DateTime]::UtcNow -lt $deadline) { if (Test-Path -LiteralPath $env:WITCHDRAWER_STARTUP_SUCCESS_MARKER -PathType Leaf) { exit 0 }; if ($process.HasExited) { exit 1 }; Start-Sleep -Milliseconds 200 }; if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue; $process.WaitForExit() }; exit 1" >>"%WITCHDRAWER_UPDATE_LOG%" 2>&1
-if errorlevel 1 goto start_failed
-
->>"%WITCHDRAWER_UPDATE_LOG%" echo [%date% %time%] Updated application confirmed startup. Update completed.
-cd /d "%TEMP%"
-rmdir /s /q "%WITCHDRAWER_UPDATE_ROOT%" >nul 2>&1
-start "" /b "%ComSpec%" /d /c del /q "%~f0" >nul 2>&1 & exit /b 0
-
-:backup_failed
-set "WITCHDRAWER_FAILURE_CODE=%errorlevel%"
->>"%WITCHDRAWER_UPDATE_LOG%" echo [%date% %time%] Update backup failed with exit code %WITCHDRAWER_FAILURE_CODE%. Restarting the original installation.
-set "WITCHDRAWER_STARTUP_SUCCESS_MARKER="
-start "" /b /d "%WITCHDRAWER_APP_DIR%" "%WITCHDRAWER_APP_EXE%" >nul 2>&1
-if errorlevel 1 goto original_restart_failed
->>"%WITCHDRAWER_UPDATE_LOG%" echo [%date% %time%] Original installation restarted after backup failure.
-exit /b 1
-
-:original_restart_failed
->>"%WITCHDRAWER_UPDATE_LOG%" echo [%date% %time%] Failed to restart the original installation after backup failure.
-exit /b 1
-
-:apply_failed
->>"%WITCHDRAWER_UPDATE_LOG%" echo [%date% %time%] Update apply failed with exit code %errorlevel%. Restoring the previous installation.
-goto rollback
-
-:start_failed
->>"%WITCHDRAWER_UPDATE_LOG%" echo [%date% %time%] Updated application failed to start. Restoring the previous installation.
-
-:rollback
-rem Remove only files introduced by this payload that were absent from the backup.
-powershell.exe -NoProfile -Command "$payload = $env:WITCHDRAWER_PAYLOAD; $rollback = $env:WITCHDRAWER_ROLLBACK; $app = $env:WITCHDRAWER_APP_DIR; Get-ChildItem -LiteralPath $payload -Recurse -File | ForEach-Object { $relative = $_.FullName.Substring($payload.Length).TrimStart('\'); $target = Join-Path $app $relative; if (-not (Test-Path -LiteralPath (Join-Path $rollback $relative) -PathType Leaf) -and (Test-Path -LiteralPath $target -PathType Leaf)) { Remove-Item -LiteralPath $target -Force -ErrorAction Stop } }" >>"%WITCHDRAWER_UPDATE_LOG%" 2>&1
-if errorlevel 1 goto rollback_failed
-robocopy "%WITCHDRAWER_ROLLBACK%" "%WITCHDRAWER_APP_DIR%" /E /IS /IT /COPY:DAT /DCOPY:DAT /R:1 /W:1 /NFL /NDL /NP >>"%WITCHDRAWER_UPDATE_LOG%" 2>&1
-if errorlevel 8 goto rollback_failed
->>"%WITCHDRAWER_UPDATE_LOG%" echo [%date% %time%] Previous installation restored. Recovery files retained at "%WITCHDRAWER_UPDATE_ROOT%".
-set "WITCHDRAWER_STARTUP_SUCCESS_MARKER="
-start "" /b /d "%WITCHDRAWER_APP_DIR%" "%WITCHDRAWER_APP_EXE%" >nul 2>&1
-if errorlevel 1 goto rollback_failed
-exit /b 1
-
-:rollback_failed
->>"%WITCHDRAWER_UPDATE_LOG%" echo [%date% %time%] Update rollback failed. Recovery files retained at "%WITCHDRAWER_UPDATE_ROOT%".
-exit /b 1
-"""";
-    }
-
-    internal static ProcessStartInfo CreateUpdaterStartInfo(
-        string updaterPath,
-        string tempRoot,
-        string payloadDirectory,
-        string appDirectory,
-        string appExecutablePath,
-        string executableName,
-        string updateLogPath,
-        int appProcessId,
-        long appProcessStartTimeUtcTicks)
-    {
-        var startInfo = new ProcessStartInfo
-        {
-            FileName = Path.Combine(Environment.SystemDirectory, "cmd.exe"),
-            Arguments = $"/d /s /c \"\"{updaterPath}\"\"",
-            WorkingDirectory = Path.GetDirectoryName(updaterPath)
-                ?? Path.GetTempPath(),
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            WindowStyle = ProcessWindowStyle.Hidden
-        };
-
-        startInfo.Environment["WITCHDRAWER_UPDATE_ROOT"] = tempRoot;
-        startInfo.Environment["WITCHDRAWER_PAYLOAD"] = payloadDirectory;
-        startInfo.Environment["WITCHDRAWER_APP_DIR"] = appDirectory;
-        startInfo.Environment["WITCHDRAWER_APP_EXE"] = appExecutablePath;
-        startInfo.Environment["WITCHDRAWER_EXE_NAME"] = executableName;
-        startInfo.Environment["WITCHDRAWER_UPDATE_LOG"] = updateLogPath;
-        startInfo.Environment["WITCHDRAWER_APP_PID"] = appProcessId.ToString();
-        startInfo.Environment["WITCHDRAWER_APP_START_TIME_UTC_TICKS"] =
-            appProcessStartTimeUtcTicks.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        startInfo.Environment[StartupSuccessMarkerEnvironmentVariable] =
-            Path.Combine(tempRoot, StartupSuccessMarkerFileName);
-        return startInfo;
     }
 
     private static bool TryResolveStartupSuccessMarkerPath(
@@ -510,7 +419,7 @@ exit /b 1
         return false;
     }
 
-    private async Task<(string? DownloadUrl, string? Sha256)> ResolveAssetAsync(List<GitHubAsset>? assets)
+    private async Task<(string? DownloadUrl, string? Sha256)> ResolveAssetAsync(List<GitHubAsset>? assets, CancellationToken cancellationToken)
     {
         if (assets is null || assets.Count == 0)
         {
@@ -540,19 +449,28 @@ exit /b 1
             return (null, null);
         }
 
-        var sha256 = await TryResolveSha256Async(assets, match);
+        var sha256 = await TryResolveSha256Async(assets, match, cancellationToken).ConfigureAwait(false);
         return (match.BrowserDownloadUrl, sha256);
     }
 
-    private async Task<string?> TryResolveSha256Async(List<GitHubAsset> assets, GitHubAsset packageAsset)
+    private async Task<string?> TryResolveSha256Async(List<GitHubAsset> assets, GitHubAsset packageAsset, CancellationToken cancellationToken)
     {
+        // GitHub computes this digest itself, which also saves a request.
+        const string digestPrefix = "sha256:";
+        if (packageAsset.Digest is { } digest
+            && digest.StartsWith(digestPrefix, StringComparison.OrdinalIgnoreCase)
+            && Sha256HexRegex.IsMatch(digest[digestPrefix.Length..]))
+        {
+            return digest[digestPrefix.Length..].ToLowerInvariant();
+        }
+
         var companion = assets.FirstOrDefault(asset =>
             asset.Name.Equals(packageAsset.Name + ".sha256", StringComparison.OrdinalIgnoreCase)
             || asset.Name.Equals(packageAsset.Name + ".sha256.txt", StringComparison.OrdinalIgnoreCase));
 
         if (companion is not null && IsAllowedDownloadUrl(companion.BrowserDownloadUrl))
         {
-            return await ReadSha256FromAssetAsync(companion.BrowserDownloadUrl, packageAsset.Name);
+            return await ReadSha256FromAssetAsync(companion.BrowserDownloadUrl, packageAsset.Name, cancellationToken).ConfigureAwait(false);
         }
 
         var checksums = assets.FirstOrDefault(asset =>
@@ -562,17 +480,17 @@ exit /b 1
 
         if (checksums is not null && IsAllowedDownloadUrl(checksums.BrowserDownloadUrl))
         {
-            return await ReadSha256FromAssetAsync(checksums.BrowserDownloadUrl, packageAsset.Name);
+            return await ReadSha256FromAssetAsync(checksums.BrowserDownloadUrl, packageAsset.Name, cancellationToken).ConfigureAwait(false);
         }
 
         return null;
     }
 
-    private async Task<string?> ReadSha256FromAssetAsync(string url, string packageFileName)
+    private async Task<string?> ReadSha256FromAssetAsync(string url, string packageFileName, CancellationToken cancellationToken)
     {
         try
         {
-            var text = await HttpClient.GetStringAsync(url);
+            var text = await _httpClient.GetStringAsync(url, cancellationToken).ConfigureAwait(false);
             foreach (var rawLine in text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
             {
                 var line = rawLine.Trim();
@@ -606,6 +524,10 @@ exit /b 1
                 }
             }
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Exception exception)
         {
             _logger.Error(exception, "Failed to read update checksum asset.");
@@ -614,10 +536,10 @@ exit /b 1
         return null;
     }
 
-    private static async Task<string> ComputeSha256HexAsync(string filePath)
+    private static async Task<string> ComputeSha256HexAsync(string filePath, CancellationToken cancellationToken)
     {
         await using var stream = File.OpenRead(filePath);
-        var hash = await SHA256.HashDataAsync(stream);
+        var hash = await SHA256.HashDataAsync(stream, cancellationToken).ConfigureAwait(false);
         return Convert.ToHexString(hash).ToLowerInvariant();
     }
 
@@ -652,21 +574,52 @@ exit /b 1
         return false;
     }
 
-    private static string TruncateReleaseNotes(string? body, int maxLength)
+    private static bool TryParseTag(string? tag, [NotNullWhen(true)] out Version? version)
     {
-        if (string.IsNullOrEmpty(body))
+        var text = tag ?? string.Empty;
+        if (text.StartsWith(VersionTagPrefix, StringComparison.OrdinalIgnoreCase))
         {
-            return string.Empty;
+            text = text[VersionTagPrefix.Length..];
         }
 
-        var clean = body.Replace("\r\n", "\n").Trim();
+        return Version.TryParse(text, out version);
+    }
 
-        if (clean.Length <= maxLength)
+    /// <summary>
+    /// Collects the notes of every release the user would skip over. The list is optional:
+    /// if it cannot be read, the notes of the latest release are still shown.
+    /// </summary>
+    private async Task<string> GetReleaseNotesAsync(GitHubReleaseResponse latest, Version latestVersion,
+        Version currentVersion, CancellationToken cancellationToken)
+    {
+        var releases = new List<(Version Version, string? Body)> { (latestVersion, latest.Body) };
+        try
         {
-            return clean;
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(ReleaseListTimeout);
+            var published = await _httpClient.GetFromJsonAsync<List<GitHubReleaseResponse>>(
+                GitHubReleaseListApiUrl, timeout.Token).ConfigureAwait(false);
+            foreach (var release in published ?? [])
+            {
+                if (!release.Draft && !release.Prerelease
+                    && TryParseTag(release.TagName, out var version)
+                    && IsNewerVersion(version, currentVersion)
+                    && IsNewerVersion(latestVersion, version))
+                {
+                    releases.Add((version, release.Body));
+                }
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            _logger.Error(exception, "Failed to read earlier release notes; showing the latest release only.");
         }
 
-        return clean[..maxLength] + "...";
+        return ReleaseNotesFormatter.Format(releases.OrderByDescending(release => release.Version).ToList());
     }
 
     private sealed class GitHubReleaseResponse
@@ -680,6 +633,12 @@ exit /b 1
         [JsonPropertyName("html_url")]
         public string HtmlUrl { get; init; } = string.Empty;
 
+        [JsonPropertyName("draft")]
+        public bool Draft { get; init; }
+
+        [JsonPropertyName("prerelease")]
+        public bool Prerelease { get; init; }
+
         [JsonPropertyName("assets")]
         public List<GitHubAsset>? Assets { get; init; }
     }
@@ -691,5 +650,8 @@ exit /b 1
 
         [JsonPropertyName("browser_download_url")]
         public string BrowserDownloadUrl { get; init; } = string.Empty;
+
+        [JsonPropertyName("digest")]
+        public string? Digest { get; init; }
     }
 }

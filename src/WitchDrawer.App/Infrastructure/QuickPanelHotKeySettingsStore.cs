@@ -1,14 +1,19 @@
-using WitchDrawer.Core.Services;
+using WitchDrawer.Core.Localization;
+using WitchDrawer.Core.Abstractions;
 
 namespace WitchDrawer.App.Infrastructure;
 
-internal sealed class QuickPanelHotKeySettingsStore(DrawerService drawerService)
+internal sealed class QuickPanelHotKeySettingsStore(ISettingsStore settings)
 {
     internal const string SettingKey = "QuickPanelHotKey";
 
-    public async Task<QuickPanelHotKey> LoadAsync(CancellationToken cancellationToken = default)
+    public async Task<QuickPanelHotKey> LoadAsync(
+        CancellationToken cancellationToken = default,
+        StartupSettingsSnapshot? startupSnapshot = null)
     {
-        var savedValue = await drawerService.GetSettingAsync(SettingKey, cancellationToken);
+        var savedValue = startupSnapshot is not null
+            ? startupSnapshot.Get(SettingKey)
+            : await settings.GetSettingAsync(SettingKey, cancellationToken);
         return QuickPanelHotKey.TryParse(savedValue, out var hotKey)
             ? hotKey
             : QuickPanelHotKey.Default;
@@ -19,9 +24,9 @@ internal sealed class QuickPanelHotKeySettingsStore(DrawerService drawerService)
         ArgumentNullException.ThrowIfNull(hotKey);
         if (!hotKey.IsValid)
         {
-            throw new ArgumentException("快捷键组合无效。", nameof(hotKey));
+            throw new ArgumentException(Strings.Get("InvalidShortcutCombination"), nameof(hotKey));
         }
 
-        return drawerService.SetSettingAsync(SettingKey, hotKey.Serialize(), cancellationToken);
+        return settings.SetSettingAsync(SettingKey, hotKey.Serialize(), cancellationToken);
     }
 }

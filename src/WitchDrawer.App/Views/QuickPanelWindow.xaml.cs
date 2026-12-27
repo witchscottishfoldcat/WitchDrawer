@@ -16,6 +16,10 @@ public partial class QuickPanelWindow : Window
     {
         DataContext = viewModel;
         InitializeComponent();
+        IsVisibleChanged += (_, _) =>
+        {
+            if (!IsVisible) ViewModel.OnHidden();
+        };
         Loaded += OnLoaded;
         DpiChanged += OnDpiChanged;
         AppThemeManager.ThemeChanged += OnThemeChanged;
@@ -31,7 +35,7 @@ public partial class QuickPanelWindow : Window
             return;
         }
 
-        await ViewModel.LoadAsync();
+        await ViewModel.EnsureLoadedAsync();
         Show();
         WindowMotion.PopIn(this, 0.97, 130);
         Activate();
@@ -96,14 +100,22 @@ public partial class QuickPanelWindow : Window
 
     private async void OnItemsMouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
+        if (e.ChangedButton != MouseButton.Left) return;
         if (e.OriginalSource is DependencyObject source)
         {
             var item = ItemsControl.ContainerFromElement((ItemsControl)sender, source) as FrameworkElement;
             if (item?.DataContext is DrawerItemViewModel drawerItem)
             {
-                await ViewModel.OpenItemCommand.ExecuteAsync(drawerItem);
-                Hide();
+                await OpenAndHideOnSuccessAsync(drawerItem);
             }
+        }
+    }
+
+    private async Task OpenAndHideOnSuccessAsync(DrawerItemViewModel item)
+    {
+        if (await ViewModel.TryOpenItemAsync(item) && !_forceClose)
+        {
+            Hide();
         }
     }
 
@@ -118,17 +130,17 @@ public partial class QuickPanelWindow : Window
 
         if (e.Key == Key.Enter)
         {
+            e.Handled = true;
+            var search = ViewModel.PendingSearch;
+            await search;
+            if (!IsVisible || !IsActive || search != ViewModel.PendingSearch) return;
             var item = QuickItems.SelectedItem as DrawerItemViewModel;
             if (item is null && QuickItems.Items.Count > 0)
             {
                 item = QuickItems.Items[0] as DrawerItemViewModel;
             }
             if (item is not null)
-            {
-                await ViewModel.OpenItemCommand.ExecuteAsync(item);
-                Hide();
-                e.Handled = true;
-            }
+                await OpenAndHideOnSuccessAsync(item);
             return;
         }
 

@@ -1,3 +1,4 @@
+using WitchDrawer.Core.Localization;
 using WitchDrawer.Core.Storage;
 
 namespace WitchDrawer.Core;
@@ -33,6 +34,8 @@ public sealed record AppPaths(string RootDirectory)
     /// 日志目录名。
     /// </summary>
     public const string LogsDirectoryName = "logs";
+
+    public const string PluginsDirectoryName = "Plugins";
 
     /// <summary>
     /// 可写性探测文件名（创建后立即删除）。
@@ -83,9 +86,9 @@ public sealed record AppPaths(string RootDirectory)
         if (string.IsNullOrWhiteSpace(localAppData))
         {
             throw new InvalidOperationException(
-                "无法解析 LocalApplicationData。请设置环境变量 "
+                Strings.Get("CannotResolveLocalApplicationDataSetTheEnvironmentVariable")
                 + DataDirectoryEnvironmentVariableName
-                + " 指向可写目录。");
+                + Strings.Get("ToAWritableFolder"));
         }
 
         var defaultPaths = new AppPaths(Path.Combine(localAppData, DefaultRootDirectoryName));
@@ -118,12 +121,12 @@ public sealed record AppPaths(string RootDirectory)
     /// </summary>
     private void EnsureRootDirectoryWritable()
     {
-        var probePath = Path.Combine(RootDirectory, WritabilityProbeFileName);
+        var probePath = Path.Combine(RootDirectory, $"{WritabilityProbeFileName}-{Guid.NewGuid():N}");
         try
         {
             using (var stream = new FileStream(
                        probePath,
-                       FileMode.Create,
+                       FileMode.CreateNew,
                        FileAccess.Write,
                        FileShare.None,
                        bufferSize: 1,
@@ -136,30 +139,15 @@ public sealed record AppPaths(string RootDirectory)
         catch (Exception exception)
         {
             throw new InvalidOperationException(
-                "WitchDrawer 数据目录不可写，SQLite 无法创建数据库旁路文件（-wal/-shm）。"
+                Strings.Get("TheWitchDrawerDataFolderIsNotWritableSQLiteCannot")
                 + Environment.NewLine
-                + "数据目录: "
+                + Strings.Get("DataFolder")
                 + RootDirectory
                 + Environment.NewLine
-                + "请检查目录权限，或设置环境变量 "
+                + Strings.Get("CheckFolderPermissionsOrSetTheEnvironmentVariable")
                 + DataDirectoryEnvironmentVariableName
-                + " 指向可写目录。",
+                + Strings.Get("ToAWritableFolder"),
                 exception);
-        }
-        finally
-        {
-            // DeleteOnClose 通常已清理；再兜底一次，避免探测文件残留。
-            try
-            {
-                if (File.Exists(probePath))
-                {
-                    File.Delete(probePath);
-                }
-            }
-            catch
-            {
-                // 清理失败不影响启动判定；可写性已在创建阶段确认。
-            }
         }
     }
 }
