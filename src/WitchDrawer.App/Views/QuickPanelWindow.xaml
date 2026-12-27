@@ -23,10 +23,6 @@
             BorderBrush="{DynamicResource GlassStrokeBrush}"
             BorderThickness="1"
             CornerRadius="22">
-        <Border.Effect>
-            <DropShadowEffect BlurRadius="16" Color="#000000" Opacity="0.20" ShadowDepth="3" Direction="270" />
-        </Border.Effect>
-        
         <Grid>
             <Grid.RowDefinitions>
                 <!-- 顶部一体化搜索栏 -->
